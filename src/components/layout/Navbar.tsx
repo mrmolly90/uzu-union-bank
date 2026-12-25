@@ -3,13 +3,13 @@
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/Button';
-import { Menu, X, TrendingUp } from 'lucide-react';
+import { Menu, X } from 'lucide-react';
 
 const navItems = [
-  { label: 'Personal', href: '#accounts' },
-  { label: 'Business', href: '#business' },
+  { label: 'Accounts', href: '#accounts' },
   { label: 'Cards', href: '#cards' },
-  { label: 'Markets', href: '#markets' },
+  { label: 'Security', href: '#security' },
+  { label: 'FAQ', href: '#faq' },
   { label: 'About', href: '#about' },
 ];
 
@@ -61,10 +61,8 @@ export function Navbar() {
           <div className="hidden lg:flex items-center gap-4">
             {/* Security Badge */}
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-bybit-surface border border-bybit-border text-xs">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-emerald-400 font-semibold">AES-256</span>
-              <span className="text-gray-500">|</span>
-              <span className="text-gray-400">FDIC Insured</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-bybit-yellow" />
+              <span className="text-gray-300">Password + PIN access</span>
             </div>
             <Button variant="ghost" size="sm" onClick={() => router.push('/login')}>
               Log In

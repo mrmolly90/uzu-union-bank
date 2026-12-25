@@ -9,7 +9,7 @@ import { useAuthStore } from '@/store/auth';
 import { useRatesStore } from '@/store/rates';
 import { useSnapshotStore } from '@/store/snapshot';
 import { COUNTRIES, CURRENCY_SYMBOLS, getCountryName, getCurrencyByCountryCode, formatLocalAmount, getCountryLocale, isEuropeanCountry } from '@/lib/countries';
-import { formatIbanDisplay as ibanFull, formatIbanShort as ibanShort, convertCurrency, formatConvertedAmount } from '@/lib/format';
+import { formatIbanDisplay as ibanFull, formatIbanShort as ibanShort } from '@/lib/format';
 import type { AccountBalance, TransactionRecord } from '@/types';
 import {
   ArrowUpRight, ArrowDownLeft, Send, Download, Plus,
@@ -30,10 +30,6 @@ import {
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-interface AccountStatement {
-  id: string; period: string; generated: string; type: 'monthly' | 'quarterly' | 'annual'; size: string; url: string;
-}
-
 interface Notification {
   id: string; title: string; message: string; type: string; read: boolean; createdAt: string;
 }
@@ -51,15 +47,6 @@ interface CryptoAsset {
   volume24h: number;
 }
 
-const accountStatements: AccountStatement[] = [
-  { id: '1', period: 'October 2026', generated: 'Nov 1, 2026', type: 'monthly', size: '2.4 MB', url: '#' },
-  { id: '2', period: 'September 2026', generated: 'Oct 1, 2026', type: 'monthly', size: '2.1 MB', url: '#' },
-  { id: '3', period: 'Q3 2026', generated: 'Oct 1, 2026', type: 'quarterly', size: '6.8 MB', url: '#' },
-  { id: '4', period: 'August 2026', generated: 'Sep 1, 2026', type: 'monthly', size: '1.9 MB', url: '#' },
-  { id: '5', period: 'July 2026', generated: 'Aug 1, 2026', type: 'monthly', size: '2.3 MB', url: '#' },
-  { id: '6', period: 'FY 2025', generated: 'Jan 15, 2026', type: 'annual', size: '18.2 MB', url: '#' },
-];
-
 // ─── Sidebar Items ──────────────────────────────────────────────────────────
 
 const sidebarItems = [
@@ -67,12 +54,12 @@ const sidebarItems = [
   { icon: Wallet, label: 'Accounts', desc: 'Checking, Savings & Multi-currency' },
   { icon: Eye, label: 'Balances', desc: 'Verify checking & savings balances' },
   { icon: ArrowLeftRight, label: 'Domestic Transfer', desc: 'Between checking & savings', modal: 'DomesticTransfer' },
-  { icon: Send, label: 'Wire Transfer', desc: 'International SWIFT transfers', action: 'navigate', path: '/transfer' },
-  { icon: Bitcoin, label: 'Crypto Wallet', desc: 'Digital asset portfolio' },
+  { icon: Send, label: 'Wire Transfer', desc: 'Unavailable pending payment integration', action: 'navigate', path: '/transfer' },
+  { icon: Bitcoin, label: 'Crypto Wallet', desc: 'Market quotes only' },
   { icon: Clock, label: 'History', desc: 'Transaction history & receipts' },
-  { icon: FileText, label: 'Statements', desc: 'Account statements & reports' },
-  { icon: BarChart3, label: 'Exchange Rates', desc: 'Live FX rates (60+ currencies)' },
-  { icon: AlertTriangle, label: 'Report Issues', desc: 'Contact support team' },
+  { icon: FileText, label: 'Statements', desc: 'Statement downloads unavailable' },
+  { icon: BarChart3, label: 'Exchange Rates', desc: 'Available FX quotes' },
+  { icon: AlertTriangle, label: 'Report Issues', desc: 'Support workflow unavailable' },
   { icon: Settings, label: 'Settings', desc: 'Account & currency preferences' },
 ];
 
@@ -120,7 +107,6 @@ export default function DashboardPage() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [cryptoAddresses, setCryptoAddresses] = useState<any[]>([]);
   const [cryptoAssets, setCryptoAssets] = useState<CryptoAsset[]>([]);
   const [cryptoPricesLoading, setCryptoPricesLoading] = useState(false);
   const [cryptoPricesError, setCryptoPricesError] = useState('');
@@ -148,7 +134,6 @@ export default function DashboardPage() {
   const [cryptoDepositLoading, setCryptoDepositLoading] = useState(false);
   const [cryptoDepositError, setCryptoDepositError] = useState('');
   const [cryptoDepositReceipt, setCryptoDepositReceipt] = useState<any>(null);
-  const [cryptoDeposits, setCryptoDeposits] = useState<any[]>([]);
 
   // ─── Fetch Data ───────────────────────────────────────────────────────────
 
@@ -173,12 +158,11 @@ export default function DashboardPage() {
       }
 
       // Fetch other data in parallel
-      const [accountsRes, txRes, ratesRes, notifRes, cryptoRes] = await Promise.all([
+      const [accountsRes, txRes, ratesRes, notifRes] = await Promise.all([
         fetch('/api/accounts', { headers }),
         fetch('/api/transactions', { headers }),
         fetch('/api/rates'),
         fetch('/api/notifications', { headers }),
-        fetch('/api/crypto/addresses'),
       ]);
 
       // Fallback: if snapshot failed, use API accounts
@@ -194,7 +178,6 @@ export default function DashboardPage() {
       if (txRes.ok) { const data = await txRes.json(); setTransactions(data); }
       if (ratesRes.ok) { const data = await ratesRes.json(); setRates(data); }
       if (notifRes.ok) { const data = await notifRes.json(); setNotifications(data); setUnreadCount(data.filter((n: any) => !n.read).length); }
-      if (cryptoRes.ok) { const data = await cryptoRes.json(); setCryptoAddresses(data); }
     } catch (err) { console.error('Fetch error:', err); }
     finally { setLoading(false); }
   }, [setRates]); // <-- intentionally excludes activeAccount to avoid infinite loop with setActiveAccount inside
@@ -263,8 +246,10 @@ export default function DashboardPage() {
   const checkingAccounts = primaryChecking ? [primaryChecking] : [];
   const savingsAccounts = primarySavings ? [primarySavings] : [];
 
-  // Total portfolio in user's home currency
-  const totalBalance = accounts.reduce((s, a) => s + convertCurrency(Number(a.balance), a.currency, homeCurrency), 0);
+  // Do not combine different currencies using stale display-only rates.
+  const totalBalance = accounts
+    .filter(account => account.currency === homeCurrency)
+    .reduce((sum, account) => sum + Number(account.balance), 0);
   const totalChecking = primaryChecking ? Number(primaryChecking.balance) : 0;
   const totalSavings = primarySavings ? Number(primarySavings.balance) : 0;
 
@@ -292,8 +277,6 @@ export default function DashboardPage() {
       return `${getCurrencySymbol(currency)}${amount.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 2 })}`;
     }
   };
-  const formatConverted = (amount: number, fromCurrency: string) => formatConvertedAmount(amount, fromCurrency, homeCurrency);
-
   // IBAN boxes show exactly 16 digits for BOTH checking and savings.
   const maskAccount = (num: string) => ibanShort(num);
   const formatIbanDisplay = (num: string) => ibanFull(num);
@@ -558,7 +541,7 @@ export default function DashboardPage() {
               </div>
               <div>
                 <span className="text-base font-extrabold text-white">UZU <span className="text-bybit-yellow">UNION</span></span>
-                <p className="text-[8px] text-gray-600 font-mono">60+ Currencies • SWIFT GPI</p>
+                <p className="text-[8px] text-gray-600 font-mono">Account dashboard</p>
               </div>
             </div>
             <button onClick={() => setSidebarOpen(false)} className="p-1.5 rounded-lg text-gray-400 hover:text-bybit-yellow hover:bg-bybit-elevated transition-all"><X size={18} /></button>
@@ -695,7 +678,7 @@ export default function DashboardPage() {
                     <Wallet size={18} className="text-bybit-bg" />
                   </div>
                   <div>
-                    <p className="text-[10px] text-gray-500 uppercase tracking-wider font-semibold">Total Balance</p>
+                    <p className="text-[10px] text-gray-500 uppercase tracking-wider font-semibold">Home Currency Balance</p>
                     <div className="flex items-center gap-2">
                       <span className="text-2xl sm:text-3xl font-extrabold text-white">
                         {showBalance ? formatAmount(totalBalance, homeCurrency) : '••••••'}
@@ -705,7 +688,7 @@ export default function DashboardPage() {
                       </button>
                     </div>
                     <p className="text-[9px] text-gray-600 mt-0.5">
-                      {getCountryFlag(user?.countryCode || 'US')} {getCountryName(user?.countryCode || 'US')} • {getCurrencySymbol(homeCurrency)}{homeCurrency}
+                      {getCountryFlag(user?.countryCode || 'US')} {getCountryName(user?.countryCode || 'US')} • {getCurrencySymbol(homeCurrency)}{homeCurrency} accounts only
                     </p>
                   </div>
                 </div>
@@ -719,7 +702,7 @@ export default function DashboardPage() {
                     <span>{checkingAccounts.length} account{checkingAccounts.length !== 1 ? 's' : ''}</span>
                   </div>
                   <p className="mt-0.5 truncate text-sm font-semibold text-white">
-                    {showBalance ? formatAmount(totalChecking, homeCurrency) : '••••••'}
+                    {showBalance ? formatAmount(totalChecking, primaryChecking?.currency || homeCurrency) : '••••••'}
                   </p>
                 </div>
                 <div className="h-8 w-px bg-bybit-border/60" />
@@ -730,7 +713,7 @@ export default function DashboardPage() {
                     <span>{savingsAccounts.length} account{savingsAccounts.length !== 1 ? 's' : ''}</span>
                   </div>
                   <p className="mt-0.5 truncate text-sm font-semibold text-emerald-300">
-                    {showBalance ? formatAmount(totalSavings, homeCurrency) : '••••••'}
+                    {showBalance ? formatAmount(totalSavings, primarySavings?.currency || homeCurrency) : '••••••'}
                   </p>
                 </div>
               </div>
@@ -941,7 +924,7 @@ export default function DashboardPage() {
               <div className="absolute inset-0 bg-gradient-to-r from-purple-500/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
               <div className="relative flex items-center gap-3">
                 <div className="w-9 h-9 rounded-lg bg-purple-500/10 flex items-center justify-center text-purple-400"><BarChart3 size={16} /></div>
-                <div><p className="text-[10px] text-gray-500">Exchange</p><p className="text-sm font-bold text-white">60+ Pairs</p></div>
+                <div><p className="text-[10px] text-gray-500">Exchange rates</p><p className="text-sm font-bold text-white">{Object.keys(rates).length || '—'} available</p></div>
               </div>
             </Card>
           </div>
@@ -1087,7 +1070,7 @@ export default function DashboardPage() {
       <Modal open={modalOpen === 'Balances'} onClose={() => setModalOpen(null)} title="Account Balances" className="max-w-lg">
         <div className="space-y-5">
           <div className="flex items-center justify-between">
-            <p className="text-sm text-gray-400">Real-time balances for your checking and savings accounts.</p>
+            <p className="text-sm text-gray-400">Balances from the latest account data available to this session.</p>
             <button onClick={() => { setModalOpen(null); setActiveSidebar('Dashboard'); }} className="p-2 rounded-lg bg-bybit-elevated border border-bybit-border text-gray-400 hover:text-bybit-yellow transition-all">
               <ArrowLeft size={16} />
             </button>
@@ -1095,11 +1078,11 @@ export default function DashboardPage() {
 
           {/* Total Portfolio Value */}
           <div className="bg-gradient-to-br from-bybit-yellow/10 to-amber-500/10 rounded-xl p-5 border border-bybit-yellow/20 text-center">
-            <p className="text-xs text-gray-400 mb-1">Total Portfolio Balance</p>
+            <p className="text-xs text-gray-400 mb-1">Total in home currency</p>
             <p className="text-3xl font-extrabold text-white">
               {showBalance ? formatAmount(totalBalance, homeCurrency) : '••••••'}
             </p>
-            <p className="text-[9px] text-gray-600 mt-0.5">{getCurrencySymbol(homeCurrency)}{homeCurrency} • {getCountryName(user?.countryCode || 'US')}</p>
+            <p className="text-[9px] text-gray-600 mt-0.5">{getCurrencySymbol(homeCurrency)}{homeCurrency} accounts only • Other currencies shown separately</p>
             <button
               onClick={() => setShowBalance(!showBalance)}
               className="mt-2 inline-flex items-center gap-1 text-[10px] text-gray-500 hover:text-bybit-yellow transition-colors"
@@ -1246,7 +1229,7 @@ export default function DashboardPage() {
           <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
             <div className="flex items-start gap-2">
               <Shield size={14} className="text-emerald-400 mt-0.5 shrink-0" />
-              <p className="text-[10px] text-gray-500">All balances are updated in real-time. FDIC insured up to $250,000 per depositor.</p>
+              <p className="text-[10px] text-gray-500">Balances reflect the latest account data returned to this session. Refresh to check for updates.</p>
             </div>
           </div>
         </div>
@@ -1418,7 +1401,7 @@ export default function DashboardPage() {
           <div className="flex items-center justify-between">
             <div className="bg-gradient-to-br from-amber-500/10 via-bybit-surface to-orange-500/10 rounded-xl p-5 border border-amber-500/20 flex-1">
               <div className="flex items-center justify-between mb-3">
-                <p className="text-xs text-gray-400 uppercase tracking-wider">Crypto Market</p>
+                <p className="text-xs text-gray-400 uppercase tracking-wider">Crypto Market Quotes</p>
                 <div className="flex items-center gap-2">
                   {cryptoPricesError ? <Badge variant="error">Offline</Badge> : <Badge variant="live">Live Quotes</Badge>}
                   <span className="text-[8px] text-gray-600">Prices in {activeAccount}</span>
@@ -1426,7 +1409,7 @@ export default function DashboardPage() {
               </div>
               <p className="text-2xl font-bold text-white">{cryptoAssets.length} assets</p>
               <div className="flex items-center gap-3 mt-1">
-                <span className="text-xs text-gray-400">Deposit addresses from DB snapshot</span>
+                <span className="text-xs text-gray-400">Market information only</span>
                 <span className="text-xs text-gray-600">•</span>
                 <span className="text-xs text-gray-400">Quotes refresh every minute</span>
               </div>
@@ -1451,20 +1434,16 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* Crypto Assets with Real Market Data — Click to Deposit */}
+          {/* Crypto assets with market data */}
           <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
             {cryptoAssets.length === 0 ? (
               <div className="text-center py-8">
                 <Bitcoin size={32} className="text-gray-600 mx-auto mb-2" />
                 <p className="text-sm text-gray-500">{cryptoPricesLoading ? 'Loading live market quotes…' : cryptoPricesError || 'No market quotes available.'}</p>
               </div>
-            ) : cryptoAssets.map(asset => {
-              // Check if snapshot has a deposit address for this asset
-              const snapAddresses = snapshot?.cryptoAddresses || [];
-              const hasAddress = snapAddresses.some((a: any) => a.symbol === asset.symbol);
-              return (
-                <div key={asset.id} onClick={() => { setSelectedCrypto(asset); setModalOpen('CryptoDeposit'); }}
-                  className="flex items-center justify-between p-4 rounded-xl bg-bybit-elevated/50 border border-bybit-border hover:border-bybit-yellow/50 cursor-pointer transition-all group">
+            ) : cryptoAssets.map(asset => (
+                <button key={asset.id} type="button" onClick={() => { setSelectedCrypto(asset); setModalOpen('CryptoDetail'); }}
+                  className="w-full flex items-center justify-between p-4 rounded-xl bg-bybit-elevated/50 border border-bybit-border hover:border-bybit-yellow/50 text-left transition-all group">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-xl flex items-center justify-center">
                       <CryptoLogo symbol={asset.symbol} size={36} />
@@ -1485,28 +1464,26 @@ export default function DashboardPage() {
                       </div>
                     </div>
                     <div className="flex items-center gap-1">
-                      {hasAddress && <Badge variant="live">Deposit</Badge>}
-                      <div className="p-1.5 rounded-lg bg-bybit-yellow/10 text-bybit-yellow opacity-0 group-hover:opacity-100 transition-all">
-                        <Download size={14} />
+                      <div className="p-1.5 rounded-lg bg-bybit-yellow/10 text-bybit-yellow opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-all">
+                        <ChevronRight size={14} />
                       </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                </button>
+            ))}
           </div>
 
-          {/* Crypto to Banking Transfer Box — Compact */}
+          {/* Crypto deposit availability */}
           <div className="rounded-xl bg-gradient-to-r from-blue-500/5 to-emerald-500/5 border border-blue-500/20 p-4">
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
                 <ArrowLeftRight size={14} className="text-bybit-yellow" />
-                <span className="text-xs font-semibold text-white">Crypto → Banking</span>
+                <span className="text-xs font-semibold text-white">Crypto deposits</span>
               </div>
-              <Badge variant="confirmed">Auto-convert</Badge>
+              <Badge variant="pending">Unavailable</Badge>
             </div>
             <p className="text-[10px] text-gray-500">
-              Deposited crypto is automatically converted to <span className="text-bybit-yellow font-medium">{getCurrencySymbol(activeAccount)}{activeAccount}</span> and credited to your Checking Account. Conversion completes 10–30 min after network confirmation.
+              Deposits and conversions are not available. Do not send funds to any address shown elsewhere; this application cannot verify blockchain payments or credit them.
             </p>
           </div>
 
@@ -1514,20 +1491,17 @@ export default function DashboardPage() {
           <div className="p-3 rounded-xl bg-bybit-elevated/30 border border-bybit-border/50">
             <div className="flex items-start gap-2">
               <Info size={12} className="text-gray-500 mt-0.5 shrink-0" />
-              <p className="text-[9px] text-gray-600">Live quotes supplied by CoinGecko in {activeAccount}. Click any coin above to view the deposit address and send funds.</p>
+              <p className="text-[9px] text-gray-600">Market quotes are supplied by CoinGecko in {activeAccount}. They are informational only; this application does not currently accept crypto deposits.</p>
             </div>
           </div>
         </div>
       </Modal>
 
       {/* ─── Crypto Deposit Modal — Professional with Real Market Price ─── */}
-      <Modal open={modalOpen === 'CryptoDeposit'} onClose={() => { setModalOpen(null); setCryptoDepositStep('address'); setCryptoDepositAmount(''); setCryptoDepositTxHash(''); setCryptoDepositError(''); }} title={`Deposit ${selectedCrypto?.symbol || ''}`} className="max-w-lg">
+      <Modal open={false} onClose={() => setModalOpen(null)} title="Crypto deposits unavailable" className="max-w-lg">
         {selectedCrypto && (() => {
           // Use snapshot crypto addresses for live DB reflection when admin adds/changes them
-          const snapshotAddresses = snapshot?.cryptoAddresses || [];
-          const addr = snapshotAddresses.find((a: any) => a.symbol === selectedCrypto.symbol)
-            || cryptoAddresses.find((a: any) => a.symbol === selectedCrypto.symbol);
-          const address = addr?.address || '';
+          const address = '';
           const price = selectedCrypto.price;
           const change = selectedCrypto.change24h;
           return (
@@ -1592,7 +1566,6 @@ export default function DashboardPage() {
                 <div className="p-4 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
                   <div className="flex items-center justify-between mb-2">
                     <p className="text-xs text-gray-400 uppercase tracking-wider font-semibold">Deposit Address</p>
-                    {addr && <Badge variant="confirmed">{addr.network}</Badge>}
                   </div>
                   {address ? (
                     <>
@@ -1603,7 +1576,6 @@ export default function DashboardPage() {
                           {copied === 'crypto-deposit' ? <Check size={16} className="text-emerald-400" /> : <Copy size={16} />}
                         </button>
                       </div>
-                      {addr && <p className="text-[9px] text-gray-500 mt-1">Managed by UZU Admin • Updated {new Date(addr.updatedAt).toLocaleDateString()}</p>}
                     </>
                   ) : (
                     <div className="p-4 rounded-lg bg-amber-500/5 border border-amber-500/20 text-center">
@@ -1618,11 +1590,11 @@ export default function DashboardPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
                     <p className="text-[10px] text-gray-500 uppercase">Network</p>
-                    <p className="text-sm font-semibold text-white mt-1">{addr?.network || (selectedCrypto.symbol === 'BTC' ? 'Bitcoin' : selectedCrypto.symbol === 'ETH' ? 'Ethereum' : selectedCrypto.symbol === 'SOL' ? 'Solana' : selectedCrypto.symbol === 'BNB' ? 'BSC' : 'Ethereum')}</p>
+                    <p className="text-sm font-semibold text-white mt-1">Unavailable</p>
                   </div>
                   <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
                     <p className="text-[10px] text-gray-500 uppercase">Min Deposit</p>
-                    <p className="text-sm font-semibold text-white mt-1">{addr?.minDeposit || (selectedCrypto.symbol === 'BTC' ? '0.001 BTC' : selectedCrypto.symbol === 'ETH' ? '0.01 ETH' : selectedCrypto.symbol === 'SOL' ? '0.1 SOL' : selectedCrypto.symbol === 'BNB' ? '0.05 BNB' : '10 USDC')}</p>
+                    <p className="text-sm font-semibold text-white mt-1">Unavailable</p>
                   </div>
                   <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
                     <p className="text-[10px] text-gray-500 uppercase">Est. Arrival</p>
@@ -1858,8 +1830,8 @@ export default function DashboardPage() {
                 <p className="text-sm font-semibold text-white mt-1">{formatMarketValue(selectedCrypto.volume24h, activeAccount)}</p>
               </div>
               <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
-                <p className="text-[10px] text-gray-500 uppercase">Network</p>
-                <p className="text-sm font-semibold text-white mt-1">{selectedCrypto.symbol === 'BTC' ? 'Bitcoin' : selectedCrypto.symbol === 'ETH' ? 'Ethereum' : selectedCrypto.symbol === 'SOL' ? 'Solana' : selectedCrypto.symbol === 'BNB' ? 'BSC' : 'Ethereum'}</p>
+                <p className="text-[10px] text-gray-500 uppercase">Transfer support</p>
+                <p className="text-sm font-semibold text-white mt-1">Unavailable</p>
               </div>
               <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
                 <p className="text-[10px] text-gray-500 uppercase">24h Change</p>
@@ -1867,8 +1839,9 @@ export default function DashboardPage() {
               </div>
             </div>
             <div className="flex gap-2">
-              <button onClick={() => { setSelectedCrypto(selectedCrypto); setModalOpen('CryptoDeposit'); }} className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-bybit-yellow text-bybit-bg font-semibold text-sm hover:brightness-110 transition-all shadow-bybit-glow"><Download size={16} /> Deposit</button>
-              <button className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-bybit-elevated border border-bybit-border text-gray-300 font-semibold text-sm hover:border-bybit-yellow/50 transition-all"><Send size={16} /> Send</button>
+              <p className="w-full rounded-xl border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-center text-xs text-amber-300">
+                Crypto deposits and transfers are unavailable. Market data is informational only.
+              </p>
             </div>
           </div>
           );
@@ -1977,24 +1950,24 @@ export default function DashboardPage() {
                 <Receipt size={24} className="text-bybit-bg" />
               </div>
               <p className="text-sm font-bold text-white">UZU DIGITAL UNION</p>
-              <p className="text-[10px] text-gray-500 font-mono">SWIFT GPI Transaction Receipt</p>
+              <p className="text-[10px] text-gray-500 font-mono">Application transaction record</p>
             </div>
             <div className="space-y-2">
               <div className="flex justify-between text-xs"><span className="text-gray-500">Receipt #</span><span className="text-white font-mono">UZU-RCP-{receiptTx.id.padStart(6, '0')}</span></div>
               <div className="flex justify-between text-xs"><span className="text-gray-500">Date</span><span className="text-white">{new Date(receiptTx.createdAt).toLocaleString()}</span></div>
-              <div className="flex justify-between text-xs"><span className="text-gray-500">Type</span><span className="text-white">{receiptTx.sourceCurrency === receiptTx.destinationCurrency ? 'Deposit' : 'Wire Transfer'}</span></div>
+              <div className="flex justify-between text-xs"><span className="text-gray-500">Type</span><span className="text-white">Transfer record</span></div>
               <div className="border-t border-bybit-border my-2" />
               <div className="flex justify-between text-sm"><span className="text-gray-400">Amount Sent</span><span className="text-white font-bold">{formatAmount(Number(receiptTx.sourceAmount), receiptTx.sourceCurrency)}</span></div>
               <div className="flex justify-between text-sm"><span className="text-gray-400">Amount Received</span><span className="text-white font-bold">{formatAmount(Number(receiptTx.destinationAmount), receiptTx.destinationCurrency)}</span></div>
               <div className="flex justify-between text-xs"><span className="text-gray-500">Exchange Rate</span><span className="text-white">1 {receiptTx.sourceCurrency} = {receiptTx.exchangeRate} {receiptTx.destinationCurrency}</span></div>
               <div className="border-t border-bybit-border my-2" />
-              <div className="flex justify-between text-xs"><span className="text-gray-500">SWIFT</span><span className="text-white font-mono">{receiptTx.destinationBankSwift}</span></div>
-              <div className="flex justify-between text-xs"><span className="text-gray-500">IBAN</span><span className="text-white font-mono text-[8px]">{receiptTx.destinationIban}</span></div>
+              <div className="flex justify-between text-xs"><span className="text-gray-500">Destination bank code</span><span className="text-white font-mono">{receiptTx.destinationBankSwift}</span></div>
+              <div className="flex justify-between text-xs"><span className="text-gray-500">Destination account reference</span><span className="text-white font-mono text-[8px]">{receiptTx.destinationIban}</span></div>
               <div className="flex justify-between text-xs"><span className="text-gray-500">Status</span><Badge variant={getStatusBadge(receiptTx.status) as any}>{receiptTx.status.replace('_', ' ')}</Badge></div>
               {receiptTx.blockchainTxHash && <div className="flex justify-between text-xs"><span className="text-gray-500">Blockchain</span><span className="text-bybit-yellow font-mono text-[8px]">{receiptTx.blockchainTxHash}</span></div>}
             </div>
             <div className="border-t border-bybit-border pt-3 text-center">
-              <p className="text-[8px] text-gray-600 font-mono">Digitally signed • ISO 20022 compliant • SWIFT GPI tracked</p>
+              <p className="text-[10px] text-amber-400">This record does not confirm settlement by a bank or payment network.</p>
               <button onClick={() => copyToClipboard(`UZU-RCP-${receiptTx.id.padStart(6, '0')}`, 'rcp')} className="mt-2 text-[10px] text-bybit-yellow hover:underline flex items-center justify-center gap-1">
                 {copied === 'rcp' ? <><Check size={10} /> Copied</> : <><Copy size={10} /> Copy Receipt ID</>}
               </button>
@@ -2005,59 +1978,23 @@ export default function DashboardPage() {
 
       {/* ─── Statements Modal ─── */}
       <Modal open={modalOpen === 'Statements'} onClose={() => setModalOpen(null)} title="Account Statements">
-        <div className="space-y-4">
-          <p className="text-sm text-gray-400">Download statements for record-keeping, tax filing, and reconciliation.</p>
-          <div className="flex gap-2 mb-4">
-            <button className="px-4 py-2 rounded-lg bg-bybit-yellow/10 text-bybit-yellow border border-bybit-yellow/30 text-xs font-medium">Monthly</button>
-            <button className="px-4 py-2 rounded-lg bg-bybit-elevated text-gray-400 border border-bybit-border text-xs font-medium">Quarterly</button>
-            <button className="px-4 py-2 rounded-lg bg-bybit-elevated text-gray-400 border border-bybit-border text-xs font-medium">Annual</button>
-          </div>
-          <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
-            {accountStatements.map(stmt => (
-              <div key={stmt.id} className="flex items-center justify-between p-4 rounded-xl bg-bybit-elevated/50 border border-bybit-border hover:border-bybit-yellow/50 transition-all">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-400"><FileText size={18} /></div>
-                  <div><p className="text-sm font-semibold text-white">{stmt.period}</p><p className="text-[10px] text-gray-500">{stmt.type.charAt(0).toUpperCase() + stmt.type.slice(1)} • Generated {stmt.generated}</p></div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] text-gray-500">{stmt.size}</span>
-                  <button className="p-2 rounded-lg bg-bybit-yellow/10 text-bybit-yellow hover:bg-bybit-yellow/20 transition-all"><Download size={14} /></button>
-                </div>
-              </div>
-            ))}
-          </div>
+        <div className="rounded-xl bg-bybit-elevated/50 border border-bybit-border p-4">
+          <p className="text-sm text-gray-300">Statement downloads are not available yet.</p>
+          <p className="text-xs text-gray-500 mt-2">You can review recorded transactions in the transaction history.</p>
         </div>
       </Modal>
 
       {/* ─── Exchange Rates Modal ─── */}
-      <Modal open={modalOpen === 'Exchange Rates'} onClose={() => setModalOpen(null)} title="Live Exchange Rates">
+      <Modal open={modalOpen === 'Exchange Rates'} onClose={() => setModalOpen(null)} title="Available Exchange Rates">
         <div className="space-y-4">
-          <div className="flex items-center gap-2 text-xs text-emerald-400 mb-2"><RefreshCw size={12} className="animate-spin" /><span>Rates update every 10 seconds • 60+ currencies</span></div>
+          <p className="text-xs text-gray-400">Quotes are shown only when rate data is available. Confirm a rate before relying on it for a transaction.</p>
           <div className="max-h-96 overflow-y-auto space-y-1 pr-1">
             {Object.entries(rates).length > 0 ? Object.entries(rates).map(([pair, rate]) => (
               <div key={pair} className="flex items-center justify-between py-3 px-3 rounded-xl hover:bg-bybit-elevated transition-colors">
                 <div className="flex items-center gap-2"><Globe size={14} className="text-bybit-yellow" /><span className="text-sm font-medium text-white">{pair}</span></div>
                 <div className="text-right"><p className="text-sm font-semibold text-white">{Number(rate.rate).toFixed(4)}</p><p className="text-[10px] text-gray-500">Bid: {Number(rate.bid).toFixed(4)} / Ask: {Number(rate.ask).toFixed(4)}</p></div>
               </div>
-            )) : (() => {
-              const realRates: Record<string, number> = {
-                'EUR': 0.9222, 'GBP': 0.7920, 'JPY': 149.94, 'CHF': 0.8806, 'SGD': 1.3245,
-                'AED': 3.6730, 'AUD': 1.5420, 'CAD': 1.3740, 'CNY': 7.2450, 'HKD': 7.8200,
-                'INR': 83.45, 'KRW': 1325.0, 'MXN': 17.25, 'NGN': 1550.0, 'NOK': 10.85,
-                'NZD': 1.6650, 'SEK': 10.52, 'TRY': 30.25, 'ZAR': 18.75, 'BRL': 5.12,
-                'PHP': 56.20, 'THB': 35.80, 'MYR': 4.72, 'IDR': 15750, 'VND': 25450,
-                'SAR': 3.75, 'QAR': 3.64, 'KWD': 0.308, 'OMR': 0.385, 'BHD': 0.376,
-              };
-              return COUNTRIES.filter((c, i, a) => a.findIndex(x => x.currency === c.currency) === i).slice(0, 30).map(c => {
-                const rate = realRates[c.currency] || (1 + Math.random() * 100);
-                return (
-                  <div key={c.currency} className="flex items-center justify-between py-3 px-3 rounded-xl hover:bg-bybit-elevated transition-colors">
-                    <div className="flex items-center gap-2"><span className="text-sm">{c.flag}</span><span className="text-sm font-medium text-white">{c.currency}</span><span className="text-xs text-gray-500">{c.currencyName}</span></div>
-                    <div className="text-right"><p className="text-sm font-semibold text-white">1 USD = {rate.toFixed(4)} {c.currency}</p></div>
-                  </div>
-                );
-              });
-            })()}
+            )) : <p className="rounded-xl bg-bybit-elevated/50 border border-bybit-border p-4 text-sm text-gray-400">Exchange-rate data is currently unavailable. Try again later.</p>}
           </div>
         </div>
       </Modal>
@@ -2065,44 +2002,26 @@ export default function DashboardPage() {
       {/* ─── Settings Modal ─── */}
       <Modal open={modalOpen === 'Settings'} onClose={() => setModalOpen(null)} title="Account Settings">
         <div className="space-y-6">
-          {/* Security Settings */}
-          <div>
-            <h4 className="text-sm font-semibold text-white mb-3 flex items-center gap-2"><Shield size={16} className="text-bybit-yellow" /> Security & Encryption</h4>
+          <section>
+            <h4 className="text-sm font-semibold text-white mb-3 flex items-center gap-2"><Shield size={16} className="text-bybit-yellow" /> Sign-in security</h4>
             <div className="space-y-3">
               <div className="flex items-center justify-between p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
-                <div className="flex items-center gap-2"><Shield size={16} className="text-emerald-400" /><div><span className="text-sm text-white">End-to-End Encryption</span><p className="text-[10px] text-gray-500">AES-256-GCM • Data at Rest & In Transit</p></div></div>
-                <Badge variant="confirmed">Active</Badge>
+                <div className="flex items-center gap-2"><Lock size={16} className="text-bybit-yellow" /><div><span className="text-sm text-white">Password</span><p className="text-[10px] text-gray-500">Stored as a one-way hash</p></div></div>
+                <Badge variant="confirmed">Protected</Badge>
               </div>
               <div className="flex items-center justify-between p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
-                <div className="flex items-center gap-2"><Fingerprint size={16} className="text-emerald-400" /><div><span className="text-sm text-white">Biometric MFA</span><p className="text-[10px] text-gray-500">Fingerprint • Face ID • Hardware Keys</p></div></div>
-                <Badge variant="confirmed">Active</Badge>
-              </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
-                <div className="flex items-center gap-2"><Globe size={16} className="text-bybit-yellow" /><div><span className="text-sm text-white">SWIFT GPI Network</span><p className="text-[10px] text-gray-500">11,000+ Institutions • 200+ Countries</p></div></div>
-                <Badge variant="confirmed">Connected</Badge>
-              </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
-                <div className="flex items-center gap-2"><Lock size={16} className="text-bybit-yellow" /><div><span className="text-sm text-white">TLS 1.3 Protection</span><p className="text-[10px] text-gray-500">Transport Layer Security • Latest Protocol</p></div></div>
-                <Badge variant="confirmed">Active</Badge>
-              </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
-                <div className="flex items-center gap-2"><Smartphone size={16} className="text-bybit-yellow" /><div><span className="text-sm text-white">Two-Factor Authentication</span><p className="text-[10px] text-gray-500">Additional security layer</p></div></div>
-                <Badge variant="confirmed">Enabled</Badge>
-              </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
-                <div className="flex items-center gap-2"><Lock size={16} className="text-bybit-yellow" /><div><span className="text-sm text-white">Transaction PIN</span><p className="text-[10px] text-gray-500">4-digit bank PIN</p></div></div>
-                <Badge variant="confirmed">Set</Badge>
+                <div className="flex items-center gap-2"><Lock size={16} className="text-bybit-yellow" /><div><span className="text-sm text-white">Bank PIN</span><p className="text-[10px] text-gray-500">Required during sign-in</p></div></div>
+                <Badge variant="confirmed">Required</Badge>
               </div>
             </div>
-          </div>
+          </section>
 
-          {/* Country / Currency Selector */}
-          <div className="border-t border-bybit-border pt-4">
-            <h4 className="text-sm font-semibold text-white mb-3 flex items-center gap-2"><Globe size={16} className="text-bybit-yellow" /> Country & Currency Preference</h4>
-            <p className="text-xs text-gray-500 mb-3">Select your preferred country. All balance displays will update to show the corresponding currency symbol.</p>
+          <section className="border-t border-bybit-border pt-4">
+            <h4 className="text-sm font-semibold text-white mb-3 flex items-center gap-2"><Globe size={16} className="text-bybit-yellow" /> Account display currency</h4>
+            <p className="text-xs text-gray-500 mb-3">Choose an account currency to view during this session.</p>
             <div className="relative mb-3">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
-              <input type="text" placeholder="Search 60+ countries..." value={countrySearch} onChange={e => setCountrySearch(e.target.value)}
+              <input type="text" placeholder="Search countries or currencies..." value={countrySearch} onChange={e => setCountrySearch(e.target.value)}
                 className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-bybit-elevated border border-bybit-border text-white text-sm focus:outline-none focus:border-bybit-yellow" />
             </div>
             <div className="max-h-48 overflow-y-auto space-y-1 pr-1 rounded-xl border border-bybit-border p-2">
@@ -2117,57 +2036,15 @@ export default function DashboardPage() {
             <p className="text-[10px] text-gray-500 mt-2">
               Active: {getCountryFlag(selectedCountry)} {getCountryName(selectedCountry)} ({countryCurrencyInfo.find(c => c.code === selectedCountry)?.currency || 'USD'}) — Symbol: <span className="text-bybit-yellow font-bold">{getCurrencySymbol(countryCurrencyInfo.find(c => c.code === selectedCountry)?.currency || 'USD')}</span>
             </p>
-          </div>
-
-          {/* Banking Services */}
-          <div className="border-t border-bybit-border pt-4">
-            <h4 className="text-sm font-semibold text-white mb-3 flex items-center gap-2"><Building2 size={16} className="text-bybit-yellow" /> Banking Services</h4>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border"><p className="text-[10px] text-gray-500 uppercase">Account Type</p><p className="text-sm font-semibold text-bybit-yellow mt-1">Global Premium</p></div>
-              <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border"><p className="text-[10px] text-gray-500 uppercase">Daily Limit</p><p className="text-sm font-semibold text-white mt-1">$1,000,000</p></div>
-              <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border"><p className="text-[10px] text-gray-500 uppercase">SWIFT Access</p><p className="text-sm font-semibold text-emerald-400 mt-1">Enabled</p></div>
-              <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border"><p className="text-[10px] text-gray-500 uppercase">ISO 20022</p><p className="text-sm font-semibold text-emerald-400 mt-1">Compliant</p></div>
-            </div>
-          </div>
-
-          {/* Support */}
-          <div className="border-t border-bybit-border pt-4">
-            <h4 className="text-sm font-semibold text-white mb-3 flex items-center gap-2"><HelpCircle size={16} className="text-bybit-yellow" /> Support</h4>
-            <div className="space-y-2">
-              <div className="flex items-center gap-3 p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border"><MessageCircle size={16} className="text-bybit-yellow" /><span className="text-sm text-gray-300">24/7 Live Chat — support@uzudigitalunion.com</span></div>
-              <div className="flex items-center gap-3 p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border"><Phone size={16} className="text-bybit-yellow" /><span className="text-sm text-gray-300">+1 (800) UZU-BANK</span></div>
-              <div className="flex items-center gap-3 p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border"><Mail size={16} className="text-bybit-yellow" /><span className="text-sm text-gray-300">support@uzudigitalunion.com</span></div>
-              <div className="flex items-center gap-3 p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border"><MapPin size={16} className="text-bybit-yellow" /><span className="text-sm text-gray-300">London • New York • Singapore • Dubai</span></div>
-            </div>
-          </div>
+          </section>
         </div>
       </Modal>
 
       {/* ─── Report Issues Modal ─── */}
-      <Modal open={modalOpen === 'Report Issues'} onClose={() => setModalOpen(null)} title="Contact Support">
-        <div className="space-y-5">
-          <div className="p-4 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
-            <p className="text-sm text-gray-400 mb-4">Our support team is available 24/7. Reach us at <span className="text-bybit-yellow">support@uzudigitalunion.com</span> or use the form below.</p>
-            <div className="space-y-3">
-              <div className="flex items-center gap-3 p-3 rounded-lg bg-bybit-bg/50 border border-bybit-border"><AlertTriangle size={16} className="text-bybit-yellow" /><span className="text-sm text-gray-300">Report Unauthorized Transaction</span></div>
-              <div className="flex items-center gap-3 p-3 rounded-lg bg-bybit-bg/50 border border-bybit-border"><Shield size={16} className="text-emerald-400" /><span className="text-sm text-gray-300">Security Concern</span></div>
-              <div className="flex items-center gap-3 p-3 rounded-lg bg-bybit-bg/50 border border-bybit-border"><HelpCircle size={16} className="text-bybit-yellow" /><span className="text-sm text-gray-300">General Inquiry</span></div>
-            </div>
-          </div>
-          <div className="space-y-3">
-            <label className="text-xs text-gray-400 uppercase tracking-wider">Subject</label>
-            <input type="text" placeholder="Brief description" className="w-full px-4 py-3 rounded-xl bg-bybit-elevated border border-bybit-border text-white text-sm focus:outline-none focus:border-bybit-yellow" />
-          </div>
-          <div className="space-y-3">
-            <label className="text-xs text-gray-400 uppercase tracking-wider">Description</label>
-            <textarea rows={4} placeholder="Provide detailed information..." className="w-full px-4 py-3 rounded-xl bg-bybit-elevated border border-bybit-border text-white text-sm focus:outline-none focus:border-bybit-yellow resize-none" />
-          </div>
-          <button className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-bybit-yellow text-bybit-bg font-bold text-sm hover:brightness-110 transition-all shadow-bybit-glow">
-            <Send size={16} /> Submit to support@uzudigitalunion.com
-          </button>
-          <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
-            <p className="text-[10px] text-gray-500">For urgent issues, call <span className="text-bybit-yellow">+1 (800) UZU-BANK</span> or email <span className="text-bybit-yellow">support@uzudigitalunion.com</span>. Average response time: &lt; 15 minutes.</p>
-          </div>
+      <Modal open={modalOpen === 'Report Issues'} onClose={() => setModalOpen(null)} title="Support information">
+        <div className="rounded-xl bg-bybit-elevated/50 border border-bybit-border p-4">
+          <p className="text-sm text-gray-300">The in-app support workflow is not configured.</p>
+          <p className="text-xs text-gray-500 mt-2">Do not enter or send sensitive account information here. Use only contact details verified through official account materials.</p>
         </div>
       </Modal>
     </div>

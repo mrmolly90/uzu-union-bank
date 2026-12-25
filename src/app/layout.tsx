@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
+import Script from 'next/script';
 import { Inter, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import { ToastContainer } from '@/components/ui/Toast';
-import Background3D from '@/components/layout/Background3D';
 import { AuthSnapshotProvider } from '@/components/layout/AuthSnapshotProvider';
 
 const inter = Inter({
@@ -18,9 +18,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'UZU UNION BANK — Secure Banking. Your Money. Protected.',
+  title: 'UZU UNION — Account Management',
   description:
-    'Secure digital banking with email, password, and bank-PIN sign-in. Checking, Savings, and Business accounts.',
+    'Account management with email, password, and bank-PIN sign-in.',
 };
 
 export default function RootLayout({
@@ -28,36 +28,33 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const smartSuppKey = process.env.NEXT_PUBLIC_SMARTSUPP_KEY?.trim();
+  const hasValidSmartSuppKey = Boolean(smartSuppKey && /^[A-Za-z0-9_-]+$/.test(smartSuppKey));
+
   return (
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
       <body className="bg-bybit-bg text-gray-100 antialiased min-h-screen relative">
-        <Background3D />
         <AuthSnapshotProvider>
           <div className="relative z-10">
             {children}
           </div>
         </AuthSnapshotProvider>
         <ToastContainer />
-        {/* SmartSupp Live Chat Widget */}
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              var _smartsupp = _smartsupp || {};
-              _smartsupp.key = 'd8c5a9c6c4c9b3e7f1a2b4d6e8f0c1a3b5d7e9f2';
-              window.smartsupp||(function(d) {
-                var s,c,o=smartsupp=function(){ o._.push(arguments)};o._=[];
-                s=d.getElementsByTagName('script')[0];c=d.createElement('script');
-                c.type='text/javascript';c.charset='utf-8';c.async=true;
-                c.src='https://www.smartsuppchat.com/loader.js?';s.parentNode.insertBefore(c,s);
-              })(document);
-              // Initialize chat with default settings
-              smartsupp('chat:set', { 
-                email: '',
-                name: 'Website Visitor'
-              });
-            `,
-          }}
-        />
+        {hasValidSmartSuppKey && (
+          <Script id="smartsupp-loader" strategy="lazyOnload">
+            {`(function(d) {
+              var w = window;
+              w._smartsupp = w._smartsupp || {};
+              w._smartsupp.key = ${JSON.stringify(smartSuppKey)};
+              w.smartsupp = w.smartsupp || function() { (w.smartsupp._ = w.smartsupp._ || []).push(arguments); };
+              w.smartsupp._ = w.smartsupp._ || [];
+              var s = d.createElement('script');
+              s.async = true;
+              s.src = 'https://www.smartsuppchat.com/loader.js?';
+              d.head.appendChild(s);
+            })(document);`}
+          </Script>
+        )}
       </body>
     </html>
   );

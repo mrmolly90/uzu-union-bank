@@ -101,7 +101,7 @@ export default function AdminLoginPage() {
           </div>
         </form>
 
-        <p className="text-center text-[10px] text-slate-600 mt-4 font-mono">TLS 1.3 Encrypted • Rate Limited • IP Logged</p>
+        <p className="text-center text-[10px] text-slate-600 mt-4 font-mono">Administrator access • Authorized users only</p>
       </div>
     </div>
   );

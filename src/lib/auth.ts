@@ -95,7 +95,6 @@ export function sanitizeUser(user: {
   fullName: string;
   countryCode: string;
   kycStatus: string;
-  twoFactorEnabled: boolean;
   createdAt: Date;
 }): UserProfile {
   return {
@@ -104,7 +103,6 @@ export function sanitizeUser(user: {
     fullName: user.fullName,
     countryCode: user.countryCode,
     kycStatus: user.kycStatus as UserProfile['kycStatus'],
-    twoFactorEnabled: user.twoFactorEnabled,
     createdAt: user.createdAt.toISOString(),
   };
 }

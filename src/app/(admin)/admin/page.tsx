@@ -29,11 +29,8 @@ interface AdminUser {
   kycStatus: string;
   transferPaused?: boolean;
   createdAt: string;
-  accounts: { id: string; currency: string; balance: number; accountNumber: string; accountType: string; isActive: boolean }[];
+  accounts: { id: string; currency: string; balance: number | string; accountNumber: string; accountType: string; isActive: boolean }[];
   notifications?: any[];
-  totalBalance?: number;
-  checkingBalance?: number;
-  savingsBalance?: number;
   notificationCount?: number;
 }
 
@@ -56,6 +53,33 @@ interface AdminTransaction {
   sourceAccount: { accountNumber: string; accountType: string };
 }
 
+function formatCurrencyAmount(amount: number | string, currency: string): string {
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount)) return `— ${currency}`;
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency,
+      maximumFractionDigits: 2,
+    }).format(numericAmount);
+  } catch {
+    return `${numericAmount.toLocaleString()} ${currency}`;
+  }
+}
+
+function formatAccountBalances(accounts: AdminUser['accounts']): string {
+  const totals: Record<string, number> = {};
+  for (const account of accounts) {
+    const balance = Number(account.balance);
+    if (Number.isFinite(balance)) {
+      totals[account.currency] = (totals[account.currency] || 0) + balance;
+    }
+  }
+  return Object.keys(totals)
+    .map(currency => formatCurrencyAmount(totals[currency], currency))
+    .join(' · ') || 'No balances';
+}
+
 export default function AdminPanelPage() {
   const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
@@ -63,6 +87,9 @@ export default function AdminPanelPage() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [transactions, setTransactions] = useState<AdminTransaction[]>([]);
   const [loading, setLoading] = useState(true);
+  const [dataError, setDataError] = useState('');
+  const [operationError, setOperationError] = useState('');
+  const [operationSuccess, setOperationSuccess] = useState('');
   const [activeTab, setActiveTab] = useState('overview');
   const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null);
   const [txForm, setTxForm] = useState({ userId: '', type: 'credit', amount: '', currency: 'USD', description: '', accountType: 'CHECKING' });
@@ -85,10 +112,8 @@ export default function AdminPanelPage() {
   // Snapshot verification timestamp
   const [snapshotTime, setSnapshotTime] = useState<string>('');
 
-  // Crypto Deposit Approval State
+  // Crypto deposit requests are visible for review only. Chain verification is unavailable.
   const [cryptoDeposits, setCryptoDeposits] = useState<any[]>([]);
-  const [cryptoDepositLoading, setCryptoDepositLoading] = useState(false);
-  const [cryptoDepositActionLoading, setCryptoDepositActionLoading] = useState<string | null>(null);
 
   const CRYPTO_PRESETS = [
     { symbol: 'BTC', name: 'Bitcoin', network: 'Bitcoin', minDeposit: '0.001 BTC' },
@@ -166,8 +191,30 @@ export default function AdminPanelPage() {
     const t = localStorage.getItem('uzu-admin-token');
     const a = localStorage.getItem('uzu-admin-user');
     if (!t || !a) { router.push('/admin/login'); return; }
+    let parsedAdmin: unknown;
+    try {
+      parsedAdmin = JSON.parse(a);
+    } catch (error) {
+      console.error('[Admin] Invalid stored admin profile:', error);
+      localStorage.removeItem('uzu-admin-token');
+      localStorage.removeItem('uzu-admin-user');
+      router.push('/admin/login');
+      return;
+    }
+    if (
+      !parsedAdmin ||
+      typeof parsedAdmin !== 'object' ||
+      typeof (parsedAdmin as { fullName?: unknown }).fullName !== 'string' ||
+      typeof (parsedAdmin as { role?: unknown }).role !== 'string'
+    ) {
+      console.error('[Admin] Stored admin profile is incomplete.');
+      localStorage.removeItem('uzu-admin-token');
+      localStorage.removeItem('uzu-admin-user');
+      router.push('/admin/login');
+      return;
+    }
     setToken(t);
-    setAdmin(JSON.parse(a));
+    setAdmin(parsedAdmin);
     fetchAllData(t);
     // Auto-refresh snapshot every 15s so new users appear instantly
     const interval = setInterval(() => {
@@ -192,117 +239,113 @@ export default function AdminPanelPage() {
       // Always fetch fresh from DB snapshot — never use cached/old memory.
       // This ensures deleted users disappear and new users appear immediately.
       const res = await fetch('/api/admin/snapshot', { headers: { Authorization: `Bearer ${t}` } });
-      if (!res.ok) throw new Error('Unauthorized');
+      if (res.status === 401 || res.status === 403) {
+        logout();
+        return;
+      }
+      if (!res.ok) throw new Error(`Could not load account data (HTTP ${res.status}).`);
       const data = await res.json();
       if (data.snapshot?.users) {
         setUsers(data.snapshot.users);
         if (data.snapshot.timestamp) setSnapshotTime(data.snapshot.timestamp);
       } else if (data.users) {
         setUsers(data.users);
+      } else {
+        throw new Error('The server returned an invalid account snapshot.');
       }
-      setLoading(false);
+      setDataError('');
     } catch (err) {
-      // On transient error (e.g. Blob unavailable), keep existing data visible.
-      // Only redirect if we have NO data at all (fresh load failure).
       console.error('[Admin] fetchUsers error:', err);
-      if (users.length === 0) {
-        localStorage.removeItem('uzu-admin-token');
-        router.push('/admin/login');
-      }
-    }
-  };
-
-  const approveKyc = async (userId: string, kycStatus: string) => {
-    if (!token) return;
-    setStatusLoading(userId);
-    try {
-      const res = await fetch('/api/admin/kyc', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ userId, kycStatus }),
-      });
-      if (!res.ok) throw new Error('Failed to update KYC');
-      setUsers(prev => prev.map(u => u.id === userId ? { ...u, kycStatus } : u));
-    } catch (err) {
-      console.error('KYC update error:', err);
+      setDataError('Account data could not be refreshed. Your current session is still active; try again shortly.');
     } finally {
-      setStatusLoading(null);
+      setLoading(false);
     }
   };
 
   const fetchTransactions = async (t: string) => {
     try {
       const res = await fetch('/api/admin/transactions', { headers: { Authorization: `Bearer ${t}` } });
-      if (res.ok) {
-        const data = await res.json();
-        setTransactions(data);
+      if (res.status === 401 || res.status === 403) {
+        logout();
+        return;
       }
-    } catch {}
+      if (!res.ok) throw new Error(`Could not load transactions (HTTP ${res.status}).`);
+      const data = await res.json();
+      if (!Array.isArray(data)) throw new Error('The server returned an invalid transaction list.');
+      setTransactions(data);
+      setDataError('');
+    } catch (err) {
+      console.error('[Admin] fetchTransactions error:', err);
+      setDataError('Transaction data could not be refreshed. Your current session is still active; try again shortly.');
+    }
   };
 
   const fetchCryptoAddresses = async (t: string) => {
     try {
       const res = await fetch('/api/admin/crypto', { headers: { Authorization: `Bearer ${t}` } });
-      if (res.ok) {
-        const data = await res.json();
-        setCryptoAddresses(data);
+      if (res.status === 401 || res.status === 403) {
+        logout();
+        return;
       }
-    } catch {}
+      if (!res.ok) throw new Error(`Could not load crypto configuration (HTTP ${res.status}).`);
+      const data = await res.json();
+      if (!Array.isArray(data)) throw new Error('The server returned an invalid crypto address list.');
+      setCryptoAddresses(data);
+      setDataError('');
+    } catch (err) {
+      console.error('[Admin] fetchCryptoAddresses error:', err);
+      setDataError('Crypto configuration could not be refreshed. Your current session is still active; try again shortly.');
+    }
   };
 
   const fetchCryptoDeposits = async (t: string) => {
     try {
       const res = await fetch('/api/admin/crypto/deposits', { headers: { Authorization: `Bearer ${t}` } });
-      if (res.ok) {
-        const data = await res.json();
-        setCryptoDeposits(data);
+      if (res.status === 401 || res.status === 403) {
+        logout();
+        return;
       }
-    } catch {}
-  };
-
-  const handleCryptoDepositAction = async (depositId: string, action: string) => {
-    if (!token) return;
-    setCryptoDepositActionLoading(depositId);
-    try {
-      const res = await fetch('/api/admin/crypto/deposits', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ depositId, action }),
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || 'Action failed');
-      }
-      // Refresh deposits and users (balance may have changed on approval)
-      await Promise.all([fetchCryptoDeposits(token), fetchUsers(token), fetchTransactions(token)]);
-    } catch (err: any) {
-      alert(err.message || 'Action failed');
-    } finally {
-      setCryptoDepositActionLoading(null);
+      if (!res.ok) throw new Error(`Could not load crypto deposit requests (HTTP ${res.status}).`);
+      const data = await res.json();
+      if (!Array.isArray(data)) throw new Error('The server returned an invalid crypto deposit list.');
+      setCryptoDeposits(data);
+      setDataError('');
+    } catch (err) {
+      console.error('[Admin] fetchCryptoDeposits error:', err);
+      setDataError('Crypto deposit requests could not be refreshed. Your current session is still active; try again shortly.');
     }
   };
 
   const handleSnapshotRefresh = async () => {
     if (!token) return;
+    setOperationError('');
+    setOperationSuccess('');
     try {
       const res = await fetch('/api/admin/snapshot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.snapshot) {
-          setSnapshotTime(data.snapshot.timestamp);
-        }
-        fetchAllData(token);
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || res.status === 403) {
+        logout();
+        return;
       }
-    } catch {}
+      if (!res.ok || !data.snapshot) throw new Error(data.error || `Could not refresh data (HTTP ${res.status}).`);
+      setSnapshotTime(data.snapshot.timestamp);
+      await fetchAllData(token);
+      setOperationSuccess('Admin data refreshed.');
+    } catch (err) {
+      console.error('[Admin] snapshot refresh error:', err);
+      setOperationError(err instanceof Error ? err.message : 'Could not refresh admin data.');
+    }
   };
 
   const handleTransaction = async () => {
     if (!token || !txForm.userId || !txForm.amount) return;
     setTxLoading(true);
     setTxSuccess('');
+    setOperationError('');
+    setOperationSuccess('');
     try {
       const res = await fetch('/api/admin/transactions', {
         method: 'POST',
@@ -311,14 +354,14 @@ export default function AdminPanelPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Transaction failed');
-      setTxSuccess(`${txForm.type === 'credit' ? 'Credited' : 'Debited'} ${parseFloat(txForm.amount).toLocaleString()} ${txForm.currency} to ${selectedUser?.fullName}`);
+      setTxSuccess(`Internal ledger ${txForm.type === 'credit' ? 'credit' : 'debit'} recorded for ${selectedUser?.fullName}. This does not move funds through a bank or payment network.`);
       setTxForm({ ...txForm, amount: '', description: '' });
       // Inline snapshot data from mutation response — updates admin panel in milliseconds
       if (data.snapshot?.timestamp) setSnapshotTime(data.snapshot.timestamp);
       await Promise.all([fetchUsers(token), fetchTransactions(token)]);
-    } catch (err: any) {
-      setTxSuccess(`❌ ${err.message}`);
-      setTimeout(() => setTxSuccess(''), 5000);
+    } catch (err) {
+      console.error('[Admin] ledger adjustment error:', err);
+      setOperationError(err instanceof Error ? err.message : 'Could not record the ledger adjustment.');
     } finally {
       setTxLoading(false);
     }
@@ -327,86 +370,80 @@ export default function AdminPanelPage() {
   const handleStatusChange = async (transactionId: string, newStatus: string, failureReason?: string) => {
     if (!token) return;
     setStatusLoading(transactionId);
+    setOperationError('');
     try {
       const res = await fetch('/api/admin/transactions/status', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ transactionId, status: newStatus, failureReason }),
       });
-      if (res.ok) {
-        // Force Blob sync after status change so user sees updated tx status
-        try {
-          const snapRes = await fetch('/api/admin/snapshot', {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (snapRes.ok) {
-            const snapData = await snapRes.json();
-            if (snapData.snapshot) setSnapshotTime(snapData.snapshot.timestamp);
-          }
-        } catch {}
-        fetchAllData(token);
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || res.status === 403) {
+        logout();
+        return;
       }
-    } catch {}
-    finally { setStatusLoading(null); }
+      if (!res.ok) throw new Error(data.error || `Could not update transaction (HTTP ${res.status}).`);
+      await fetchAllData(token);
+      setOperationSuccess('Transaction status updated. This is an internal record, not confirmation of external settlement.');
+    } catch (err) {
+      console.error('[Admin] transaction status error:', err);
+      setOperationError(err instanceof Error ? err.message : 'Could not update transaction status.');
+    } finally { setStatusLoading(null); }
   };
 
   const handleAccountToggle = async (accountId: string, isActive: boolean) => {
     if (!token) return;
     setAccountLoading(accountId);
+    setOperationError('');
     try {
       const res = await fetch('/api/admin/accounts', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ accountId, isActive }),
       });
-      if (res.ok) {
-        try {
-          const snapRes = await fetch('/api/admin/snapshot', {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (snapRes.ok) {
-            const snapData = await snapRes.json();
-            if (snapData.snapshot) setSnapshotTime(snapData.snapshot.timestamp);
-          }
-        } catch {}
-        fetchAllData(token);
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || res.status === 403) {
+        logout();
+        return;
       }
-    } catch {}
-    finally { setAccountLoading(null); }
+      if (!res.ok) throw new Error(data.error || `Could not update account (HTTP ${res.status}).`);
+      await fetchAllData(token);
+      setOperationSuccess('Account status updated.');
+    } catch (err) {
+      console.error('[Admin] account status error:', err);
+      setOperationError(err instanceof Error ? err.message : 'Could not update account status.');
+    } finally { setAccountLoading(null); }
   };
 
   const handlePauseTransfer = async (userId: string, transferPaused: boolean) => {
     if (!token) return;
     setStatusLoading(`pause-${userId}`);
+    setOperationError('');
     try {
       const res = await fetch('/api/admin/users/pause-transfer', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ userId, transferPaused }),
       });
-      if (res.ok) {
-        try {
-          const snapRes = await fetch('/api/admin/snapshot', {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (snapRes.ok) {
-            const snapData = await snapRes.json();
-            if (snapData.snapshot) setSnapshotTime(snapData.snapshot.timestamp);
-          }
-        } catch {}
-        fetchAllData(token);
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || res.status === 403) {
+        logout();
+        return;
       }
-    } catch {}
-    finally { setStatusLoading(null); }
+      if (!res.ok) throw new Error(data.error || `Could not update transfer controls (HTTP ${res.status}).`);
+      await fetchAllData(token);
+      setOperationSuccess(transferPaused ? 'Transfers resumed.' : 'Transfers paused.');
+    } catch (err) {
+      console.error('[Admin] transfer control error:', err);
+      setOperationError(err instanceof Error ? err.message : 'Could not update transfer controls.');
+    } finally { setStatusLoading(null); }
   };
 
   const handleDeleteUser = async (userId: string, fullName: string) => {
     if (!token) return;
     if (!confirm(`⚠️ Permanently delete user "${fullName}"?\n\nThis will remove ALL their accounts, transactions, and data. They can re-register.`)) return;
     setStatusLoading(`delete-${userId}`);
+    setOperationError('');
     try {
       const res = await fetch('/api/admin/users/delete', {
         method: 'POST',
@@ -417,51 +454,40 @@ export default function AdminPanelPage() {
         const err = await res.json();
         throw new Error(err.error || 'Delete failed');
       }
-      // Force snapshot refresh so deleted user disappears immediately
-      try {
-        const snapRes = await fetch('/api/admin/snapshot', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (snapRes.ok) {
-          const snapData = await snapRes.json();
-          if (snapData.snapshot) setSnapshotTime(snapData.snapshot.timestamp);
-        }
-      } catch {}
-      fetchAllData(token);
-    } catch (err: any) {
-      alert(`Delete failed: ${err.message}`);
-    }
-    finally { setStatusLoading(null); }
+      await fetchAllData(token);
+      setOperationSuccess(`User ${fullName} deleted.`);
+    } catch (err) {
+      console.error('[Admin] user deletion error:', err);
+      setOperationError(err instanceof Error ? err.message : 'Could not delete user.');
+    } finally { setStatusLoading(null); }
   };
 
   const handleCryptoSave = async () => {
     if (!token || !cryptoForm.symbol || !cryptoForm.name || !cryptoForm.network || !cryptoForm.address) return;
     setCryptoLoading(true);
     setCryptoSuccess('');
+    setOperationError('');
     try {
       const res = await fetch('/api/admin/crypto', {
         method: editingCrypto ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify(editingCrypto ? { id: editingCrypto, ...cryptoForm } : cryptoForm),
       });
-      if (!res.ok) throw new Error('Failed');
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || res.status === 403) {
+        logout();
+        return;
+      }
+      if (!res.ok) throw new Error(data.error || `Could not save crypto configuration (HTTP ${res.status}).`);
       setCryptoSuccess(editingCrypto ? 'Crypto address updated!' : 'Crypto address added!');
       setCryptoForm({ symbol: '', name: '', network: '', address: '', minDeposit: '' });
       setEditingCrypto(null);
-      // Force Blob sync so users see new addresses in their snapshot instantly
-      try {
-        const snapRes = await fetch('/api/admin/snapshot', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (snapRes.ok) {
-          const snapData = await snapRes.json();
-          if (snapData.snapshot) setSnapshotTime(snapData.snapshot.timestamp);
-        }
-      } catch {}
-      fetchCryptoAddresses(token);
-    } catch { setCryptoSuccess('Operation failed'); }
+      await fetchCryptoAddresses(token);
+      setOperationSuccess(editingCrypto ? 'Crypto address updated.' : 'Crypto address added.');
+    } catch (err) {
+      console.error('[Admin] crypto configuration error:', err);
+      setOperationError(err instanceof Error ? err.message : 'Could not save crypto configuration.');
+    }
     finally { setCryptoLoading(false); }
   };
 
@@ -473,14 +499,25 @@ export default function AdminPanelPage() {
   const handleCryptoDelete = async (id: string) => {
     if (!token) return;
     setCryptoLoading(true);
+    setOperationError('');
     try {
       const res = await fetch('/api/admin/crypto', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ id, isActive: false }),
       });
-      if (res.ok) fetchCryptoAddresses(token);
-    } catch {}
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || res.status === 403) {
+        logout();
+        return;
+      }
+      if (!res.ok) throw new Error(data.error || `Could not deactivate crypto address (HTTP ${res.status}).`);
+      await fetchCryptoAddresses(token);
+      setOperationSuccess('Crypto address deactivated.');
+    } catch (err) {
+      console.error('[Admin] crypto address deactivation error:', err);
+      setOperationError(err instanceof Error ? err.message : 'Could not deactivate crypto address.');
+    }
     finally { setCryptoLoading(false); }
   };
 
@@ -502,9 +539,7 @@ export default function AdminPanelPage() {
     tx.initiatedBy?.fullName?.toLowerCase().includes(txSearch.toLowerCase())
   );
 
-  const totalBalance = users.reduce((sum, u) => sum + (u.totalBalance ?? u.accounts.reduce((s, a) => s + Number(a.balance), 0)), 0);
-  const totalChecking = users.reduce((sum, u) => sum + (u.checkingBalance ?? 0), 0);
-  const totalSavings = users.reduce((sum, u) => sum + (u.savingsBalance ?? 0), 0);
+  const totalAccounts = users.reduce((sum, user) => sum + user.accounts.length, 0);
   const totalUsers = users.length;
   const pendingTx = transactions.filter(t => ['INITIATED', 'HASHED', 'MULTISIG_PENDING'].includes(t.status)).length;
   const settledTx = transactions.filter(t => t.status === 'SETTLED').length;
@@ -543,14 +578,11 @@ export default function AdminPanelPage() {
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <div className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20" title="DB snapshot verified">
-              <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-[9px] text-emerald-300 font-mono">DB Live</span>
-            </div>
-            <button onClick={() => { fetchAllData(token!); }} className="p-2 rounded-lg bg-slate-700 text-slate-400 hover:text-white transition-colors">
+            {snapshotTime && <span className="hidden sm:inline text-[10px] text-slate-400">Snapshot {new Date(snapshotTime).toLocaleTimeString()}</span>}
+            <button type="button" onClick={() => { if (token) fetchAllData(token); }} className="p-2 rounded-lg bg-slate-700 text-slate-400 hover:text-white transition-colors" aria-label="Refresh admin data">
               <RefreshCw size={16} />
             </button>
-            <button onClick={logout} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-500/10 text-red-400 text-xs font-medium hover:bg-red-500/20 transition-colors">
+            <button type="button" onClick={logout} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-500/10 text-red-400 text-xs font-medium hover:bg-red-500/20 transition-colors">
               <LogOut size={14} /> Logout
             </button>
           </div>
@@ -558,6 +590,24 @@ export default function AdminPanelPage() {
       </header>
 
       <div className="p-6 space-y-6">
+        {dataError && (
+          <div role="alert" className="flex items-center gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+            <AlertTriangle size={18} className="shrink-0" />
+            <span>{dataError}</span>
+          </div>
+        )}
+        {operationError && (
+          <div role="alert" className="flex items-center gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+            <AlertTriangle size={18} className="shrink-0" />
+            <span>{operationError}</span>
+          </div>
+        )}
+        {operationSuccess && (
+          <div role="status" className="flex items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+            <Check size={18} className="shrink-0" />
+            <span>{operationSuccess}</span>
+          </div>
+        )}
         {/* Stats — from DB snapshot */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-slate-800/80 rounded-xl border border-slate-700 p-4">
@@ -570,12 +620,10 @@ export default function AdminPanelPage() {
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center text-amber-400"><Wallet size={20} /></div>
               <div>
-                <p className="text-xs text-slate-400">Total Deposits</p>
-                <p className="text-xl font-bold text-white">${totalBalance.toLocaleString()}</p>
+                <p className="text-xs text-slate-400">Accounts</p>
+                <p className="text-xl font-bold text-white">{totalAccounts}</p>
                 <div className="flex items-center gap-2 mt-1">
-                  <span className="text-[9px] text-blue-400">CHK ${totalChecking.toLocaleString()}</span>
-                  <span className="text-[9px] text-slate-600">|</span>
-                  <span className="text-[9px] text-emerald-400">SAV ${totalSavings.toLocaleString()}</span>
+                  <span className="text-[9px] text-slate-400">Balances are grouped by currency below</span>
                 </div>
               </div>
             </div>
@@ -587,7 +635,7 @@ export default function AdminPanelPage() {
                 <p className="text-xs text-slate-400">Pending</p>
                 <p className="text-xl font-bold text-white">{pendingTx}</p>
                 {cryptoDeposits.filter(d => d.status === 'PENDING').length > 0 && (
-                  <span className="text-[9px] text-amber-400 mt-0.5">+{cryptoDeposits.filter(d => d.status === 'PENDING').length} crypto</span>
+                  <span className="text-[9px] text-amber-400 mt-0.5">+{cryptoDeposits.filter(d => d.status === 'PENDING').length} unverified crypto claims</span>
                 )}
               </div>
             </div>
@@ -595,24 +643,24 @@ export default function AdminPanelPage() {
           <div className="bg-slate-800/80 rounded-xl border border-slate-700 p-4">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-400"><Check size={20} /></div>
-              <div><p className="text-xs text-slate-400">Settled</p><p className="text-xl font-bold text-white">{settledTx}</p></div>
+              <div><p className="text-xs text-slate-400">Marked settled internally</p><p className="text-xl font-bold text-white">{settledTx}</p></div>
             </div>
           </div>
         </div>
 
-        {/* DB Snapshot Status — All registered users displayed from live DB */}
+        {/* Data status */}
         <div className="flex items-center justify-between bg-slate-800/60 rounded-xl border border-slate-700/50 p-3">
           <div className="flex items-center gap-2 text-sm text-slate-300">
-            <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>DB Snapshot Active — <strong className="text-white">{totalUsers}</strong> registered users displayed from live database</span>
+            <div className={`w-2 h-2 rounded-full ${dataError ? 'bg-amber-400' : 'bg-slate-500'}`} />
+            <span>Admin data — <strong className="text-white">{totalUsers}</strong> users loaded</span>
           </div>
           <div className="flex items-center gap-2">
-            <button onClick={handleSnapshotRefresh}
+            <button type="button" onClick={handleSnapshotRefresh}
               className="flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20 font-bold text-xs hover:brightness-110 transition-all">
-              <RefreshCw size={14} /> Sync & Refresh
+              <RefreshCw size={14} /> Refresh data
             </button>
           </div>
-          {snapshotTime && <span className="text-emerald-400 text-[10px] ml-2 font-mono">Verified: {new Date(snapshotTime).toLocaleTimeString()}</span>}
+          {snapshotTime && <span className="text-slate-400 text-[10px] ml-2 font-mono">Refreshed: {new Date(snapshotTime).toLocaleTimeString()}</span>}
         </div>
 
         {/* Tabs */}
@@ -623,7 +671,7 @@ export default function AdminPanelPage() {
             { id: 'funds', label: 'Fund Control', icon: DollarSign },
             { id: 'transactions', label: 'Transactions', icon: Clock },
             { id: 'accounts', label: 'Accounts', icon: Building2 },
-            { id: 'deposits', label: 'Crypto Deposits', icon: Bitcoin },
+            { id: 'deposits', label: 'Crypto Claims', icon: Bitcoin },
             { id: 'crypto', label: 'Crypto Control', icon: ExternalLink },
           ].map(tab => (
             <button key={tab.id} onClick={() => setActiveTab(tab.id)}
@@ -645,7 +693,7 @@ export default function AdminPanelPage() {
                       <div className="w-8 h-8 rounded-full bg-slate-700 flex items-center justify-center text-xs font-bold text-white">{u.fullName.charAt(0)}</div>
                       <div><p className="text-sm text-white">{u.fullName}</p><p className="text-[10px] text-slate-500">{u.email}</p></div>
                     </div>
-                    <span className={`text-[10px] px-2 py-0.5 rounded-full ${u.kycStatus === 'VERIFIED' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-amber-500/10 text-amber-400'}`}>{u.kycStatus}</span>
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full ${u.kycStatus === 'VERIFIED' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-amber-500/10 text-amber-400'}`}>Stored: {u.kycStatus}</span>
                   </div>
                 ))}
               </div>
@@ -665,7 +713,7 @@ export default function AdminPanelPage() {
                       </div>
                     </div>
                     <div className="text-right">
-                      <p className="text-xs font-semibold text-white">${Number(tx.sourceAmount).toLocaleString()}</p>
+                      <p className="text-xs font-semibold text-white">{formatCurrencyAmount(tx.sourceAmount, tx.sourceCurrency)}</p>
                       <span className={`text-[8px] px-1.5 py-0.5 rounded ${getStatusColor(tx.status)}`}>{tx.status.replace('_', ' ')}</span>
                     </div>
                   </div>
@@ -688,7 +736,7 @@ export default function AdminPanelPage() {
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead><tr className="border-b border-slate-700 text-slate-400 text-[10px] uppercase tracking-wider">
-                    <th className="text-left p-3">User</th><th className="text-left p-3">Email</th><th className="text-left p-3">Accounts</th><th className="text-right p-3">Total Balance</th><th className="text-center p-3">KYC</th><th className="text-center p-3">Actions</th>
+                    <th className="text-left p-3">User</th><th className="text-left p-3">Email</th><th className="text-left p-3">Accounts</th><th className="text-right p-3">Balances by Currency</th><th className="text-center p-3">Stored KYC Status</th><th className="text-center p-3">Actions</th>
                   </tr></thead>
                   <tbody>
                     {filteredUsers.map(u => (
@@ -696,25 +744,12 @@ export default function AdminPanelPage() {
                         <td className="p-3"><div className="flex items-center gap-2"><div className="w-7 h-7 rounded-full bg-slate-700 flex items-center justify-center text-xs font-bold text-white">{u.fullName.charAt(0)}</div><span className="text-white font-medium">{u.fullName}</span></div></td>
                         <td className="p-3 text-slate-400 text-xs">{u.email}</td>
                         <td className="p-3"><span className="text-xs text-slate-400">{u.accounts.length} accounts</span></td>
-                        <td className="p-3 text-right text-white font-semibold">${u.accounts.reduce((s, a) => s + Number(a.balance), 0).toLocaleString()}</td>
+                        <td className="p-3 text-right text-white font-semibold">{formatAccountBalances(u.accounts)}</td>
                         <td className="p-3 text-center">
-                          <span className={`text-[10px] px-2 py-0.5 rounded-full ${u.kycStatus === 'VERIFIED' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-amber-500/10 text-amber-400'}`}>{u.kycStatus}</span>
+                          <span className={`text-[10px] px-2 py-0.5 rounded-full ${u.kycStatus === 'VERIFIED' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-amber-500/10 text-amber-400'}`}>Stored: {u.kycStatus}</span>
                         </td>
                         <td className="p-3 text-center">
                           <div className="flex items-center justify-center gap-1">
-                            {u.kycStatus !== 'VERIFIED' ? (
-                              <button onClick={() => approveKyc(u.id, 'VERIFIED')} disabled={statusLoading === u.id}
-                                className="px-2 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 text-[9px] font-medium hover:bg-emerald-500/20 transition-colors disabled:opacity-50 flex items-center gap-1">
-                                {statusLoading === u.id ? <Loader2 size={10} className="animate-spin" /> : <Check size={10} />}
-                                Approve
-                              </button>
-                            ) : (
-                              <button onClick={() => approveKyc(u.id, 'PENDING')} disabled={statusLoading === u.id}
-                                className="px-2 py-1 rounded-lg bg-red-500/10 text-red-400 text-[9px] font-medium hover:bg-red-500/20 transition-colors disabled:opacity-50 flex items-center gap-1">
-                                {statusLoading === u.id ? <Loader2 size={10} className="animate-spin" /> : <Ban size={10} />}
-                                Revoke
-                              </button>
-                            )}
                             <button onClick={() => { setSelectedUser(u); setTxForm({ ...txForm, userId: u.id }); setActiveTab('funds'); }}
                               className="px-2 py-1 rounded-lg bg-amber-500/10 text-amber-400 text-[9px] font-medium hover:bg-amber-500/20 transition-colors">
                               Funds
@@ -767,7 +802,7 @@ export default function AdminPanelPage() {
                     <div className="flex flex-wrap gap-1 mt-2">
                       {selectedUser.accounts.map(a => (
                         <span key={a.id} className={`text-[10px] px-2 py-0.5 rounded-full ${a.isActive === false ? 'bg-red-900/30 text-red-400 line-through' : 'bg-slate-700 text-slate-300'}`}>
-                          {a.currency}: ${Number(a.balance).toLocaleString()}
+                          {formatCurrencyAmount(a.balance, a.currency)}
                         </span>
                       ))}
                     </div>
@@ -860,7 +895,7 @@ export default function AdminPanelPage() {
                     <th className="text-left p-3">Destination</th>
                     <th className="text-right p-3">Amount</th>
                     <th className="text-right p-3">Fee</th>
-                    <th className="text-center p-3">Status</th>
+                    <th className="text-center p-3">Stored Status</th>
                     <th className="text-center p-3">Actions</th>
                   </tr></thead>
                   <tbody>
@@ -875,11 +910,11 @@ export default function AdminPanelPage() {
                           </div>
                         </td>
                         <td className="p-3 text-right">
-                          <p className="text-xs font-semibold text-white">${Number(tx.sourceAmount).toLocaleString()}</p>
+                          <p className="text-xs font-semibold text-white">{formatCurrencyAmount(tx.sourceAmount, tx.sourceCurrency)}</p>
                           <p className="text-[9px] text-slate-500">{tx.sourceCurrency} → {tx.destinationCurrency}</p>
                         </td>
                         <td className="p-3 text-right">
-                          <p className="text-xs text-slate-400">${Number(tx.fee).toLocaleString()}</p>
+                          <p className="text-xs text-slate-400">{formatCurrencyAmount(tx.fee, tx.sourceCurrency)}</p>
                         </td>
                         <td className="p-3 text-center">
                           <span className={`text-[10px] px-2 py-0.5 rounded-full ${getStatusColor(tx.status)}`}>
@@ -967,7 +1002,7 @@ export default function AdminPanelPage() {
                             {a.accountType}
                           </span>
                         </td>
-                        <td className="p-3 text-right"><span className="text-xs font-semibold text-white">${Number(a.balance).toLocaleString()}</span></td>
+                        <td className="p-3 text-right"><span className="text-xs font-semibold text-white">{formatCurrencyAmount(a.balance, a.currency)}</span></td>
                         <td className="p-3 text-center">
                           <span className={`text-[10px] px-2 py-0.5 rounded-full ${a.isActive !== false ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'}`}>
                             {a.isActive !== false ? 'Active' : 'Inactive'}
@@ -1007,9 +1042,9 @@ export default function AdminPanelPage() {
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <Bitcoin size={16} className="text-amber-400" />
-                Crypto Deposit Requests
+                Unverified Crypto Claims
               </h3>
-              <span className="text-xs text-slate-400">{cryptoDeposits.filter(d => d.status === 'PENDING').length} pending</span>
+              <span className="text-xs text-slate-400">{cryptoDeposits.filter(d => d.status === 'PENDING').length} unverified claims</span>
             </div>
             <div className="bg-slate-800/80 rounded-xl border border-slate-700 overflow-hidden">
               <div className="overflow-x-auto">
@@ -1059,16 +1094,7 @@ export default function AdminPanelPage() {
                         <td className="p-3 text-center">
                           {d.status === 'PENDING' ? (
                             <div className="flex items-center justify-center gap-1">
-                              <button onClick={() => handleCryptoDepositAction(d.id, 'APPROVED')} disabled={cryptoDepositActionLoading === d.id}
-                                className="px-2 py-1 rounded bg-emerald-500/10 text-emerald-400 text-[9px] font-medium hover:bg-emerald-500/20 transition-colors disabled:opacity-50 flex items-center gap-1">
-                                {cryptoDepositActionLoading === d.id ? <Loader2 size={10} className="animate-spin" /> : <Check size={10} />}
-                                Approve
-                              </button>
-                              <button onClick={() => handleCryptoDepositAction(d.id, 'REJECTED')} disabled={cryptoDepositActionLoading === d.id}
-                                className="px-2 py-1 rounded bg-red-500/10 text-red-400 text-[9px] font-medium hover:bg-red-500/20 transition-colors disabled:opacity-50 flex items-center gap-1">
-                                {cryptoDepositActionLoading === d.id ? <Loader2 size={10} className="animate-spin" /> : <Ban size={10} />}
-                                Reject
-                              </button>
+                              <span className="text-[9px] text-amber-400">Unverified — processing disabled</span>
                             </div>
                           ) : (
                             <span className="text-[10px] text-slate-500">—</span>

@@ -8,10 +8,12 @@ import { MobileBanking } from '@/components/layout/MobileBanking';
 import { SecurityGrid } from '@/components/layout/SecurityGrid';
 import { FAQAccordion } from '@/components/layout/FAQAccordion';
 import { Footer } from '@/components/layout/Footer';
+import Background3D from '@/components/layout/Background3D';
 
 export default function HomePage() {
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col relative">
+      <Background3D />
       <Navbar />
       <main>
         <Hero />

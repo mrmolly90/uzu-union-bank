@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { Eye, EyeOff } from 'lucide-react';
 
@@ -19,9 +19,13 @@ export function Input({
   className,
   type,
   id,
+  'aria-describedby': ariaDescribedBy,
   ...props
 }: InputProps) {
   const [showPassword, setShowPassword] = useState(false);
+  const generatedId = useId();
+  const inputId = id || `input-${generatedId}`;
+  const errorId = `${inputId}-error`;
   const inputType = showPasswordToggle
     ? showPassword ? 'text' : 'password'
     : type;
@@ -29,7 +33,7 @@ export function Input({
   return (
     <div className="mb-4">
       <label
-        htmlFor={id}
+        htmlFor={inputId}
         className="block text-xs font-semibold text-gray-300 mb-1.5"
       >
         {label}
@@ -41,7 +45,7 @@ export function Input({
           </div>
         )}
         <input
-          id={id}
+          id={inputId}
           type={inputType}
           className={cn(
             'w-full px-4 py-3 rounded-xl bg-uzu-900/80 border text-white text-sm transition-all outline-none',
@@ -51,8 +55,8 @@ export function Input({
             showPasswordToggle && 'pr-10',
             className
           )}
-          aria-invalid={!!error}
-          aria-describedby={error ? `${id}-error` : undefined}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={[ariaDescribedBy, error ? errorId : undefined].filter(Boolean).join(' ') || undefined}
           {...props}
         />
         {showPasswordToggle && (
@@ -67,7 +71,7 @@ export function Input({
         )}
       </div>
       {error && (
-        <p id={`${id}-error`} className="text-xs text-red-400 mt-1" role="alert">
+        <p id={errorId} className="text-xs text-red-400 mt-1" role="alert">
           {error}
         </p>
       )}

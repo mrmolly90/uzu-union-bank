@@ -20,8 +20,7 @@ async function main() {
   const authToken = process.env.TURSO_AUTH_TOKEN?.trim();
 
   if (!url) {
-    console.log('TURSO_DATABASE_URL not set — skipping Turso schema setup.');
-    return;
+    throw new Error('TURSO_DATABASE_URL must be configured to set up the Turso schema.');
   }
 
   const isLocalFile = url.startsWith('file:');
@@ -36,7 +35,7 @@ async function main() {
   }
 
   if (process.env.VERCEL && isLocalFile) {
-    throw new Error('Vercel Preview requires a remote Turso database, not a local SQLite file.');
+    throw new Error('Vercel requires a remote Turso database, not a local SQLite file.');
   }
 
   const client = createClient({
@@ -76,7 +75,15 @@ async function main() {
       );
     }
 
-    console.log('SQLite-compatible database schema is present; no changes were made.');
+    const userColumns = await client.execute('PRAGMA table_info("User")');
+    if (!userColumns.rows.some((row) => String(row.name) === 'transferPaused')) {
+      await client.execute(
+        'ALTER TABLE "User" ADD COLUMN "transferPaused" BOOLEAN NOT NULL DEFAULT false'
+      );
+      console.log('Added the missing User.transferPaused column.');
+    }
+
+    console.log('SQLite-compatible database schema is present.');
   } finally {
     await client.close();
   }

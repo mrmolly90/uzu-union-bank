@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getPrisma, syncDbToBlob, resetPrisma, forceDownloadFromBlob, unsnapshotBeforeWrite } from '@/lib/prisma';
+import { getPrisma, unsnapshotBeforeWrite } from '@/lib/prisma';
 import { hashPassword, createAuthTokens, sanitizeUser } from '@/lib/auth';
 import { registerSchema } from '@/lib/validations';
 import { buildOpeningAccounts } from '@/lib/accounts';
@@ -17,13 +17,7 @@ function isUniqueViolation(err: unknown): boolean {
 
 export async function POST(req: NextRequest) {
   try {
-    // ─── STEP 0: Download freshest Blob BEFORE reading/writing ───
-    // This ensures the email uniqueness check and user creation happen
-    // on the MERGED data from ALL instances. Without this, Instance A
-    // could have 23 users and Instance B could have 22 — and a register
-    // on Instance B would create user #23 on a stale DB, then syncDbToBlob()
-    // would OVERWRITE Instance A's user #23 with Instance B's user #23.
-    // One user would be permanently destroyed.
+    // The unique email constraint remains authoritative across all instances.
     await unsnapshotBeforeWrite();
 
     const prisma = await getPrisma();
@@ -35,7 +29,7 @@ export async function POST(req: NextRequest) {
     const parsed = registerSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.errors.map((e) => e.message).join(' ') },
+        { error: parsed.error.issues.map((e) => e.message).join(' ') },
         { status: 400 }
       );
     }
@@ -73,7 +67,6 @@ export async function POST(req: NextRequest) {
             dob: typeof body.dob === 'string' ? body.dob || null : null,
             address: typeof body.address === 'string' ? body.address.trim() || null : null,
             occupation: typeof body.occupation === 'string' ? body.occupation.trim() || null : null,
-            idNumber: typeof body.idNumber === 'string' ? body.idNumber.trim() || null : null,
             accounts: { create: openingAccounts },
           },
           include: { accounts: true },
@@ -94,21 +87,7 @@ export async function POST(req: NextRequest) {
           console.error('[Register] welcome notification creation failed', notificationError);
         }
 
-        // Auto-approve KYC for new registrations
-        await prisma.user.update({
-          where: { id: user.id },
-          data: { kycStatus: 'VERIFIED' },
-        });
-
         const tokens = await createAuthTokens(user);
-
-        // Try to persist DB to Blob (best-effort — user data exists in local DB)
-        try {
-          await syncDbToBlob();
-          await resetPrisma();
-        } catch (syncErr) {
-          console.error('[Register] Blob sync failed (non-fatal):', syncErr);
-        }
 
         return NextResponse.json({ user: sanitizeUser(user), tokens }, { status: 201 });
       } catch (err) {

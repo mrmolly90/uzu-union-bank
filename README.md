@@ -1,6 +1,6 @@
 # 🏦 UZU UNION BANK
 
-**Secure Digital Banking Platform** — Multi-currency accounts, SWIFT GPI international transfers, crypto wallet with real market prices, and full admin panel.
+**Account-management web application** — User and administrator dashboards backed by a persistent database. This application does not currently connect to an external payment network.
 
 ![Next.js](https://img.shields.io/badge/Next.js-14-black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.6-blue)
@@ -11,37 +11,33 @@
 
 ## ✨ Features
 
-### 💰 Multi-Currency Banking
-- 60+ currencies with live exchange rates
-- Automatic currency adaptation based on user's country
-- European users see amounts in EUR with proper locale formatting
-- Checking & Savings accounts per currency
+### 💰 Accounts
+- Checking and savings account records
+- Dashboard balances and transaction history
+- Currency formatting based on the account and user locale
+- Exchange-rate quotes when data is available; quotes are not guaranteed
 
-### 🌐 SWIFT GPI Transfers
-- International wire transfers to 200+ countries
-- Professional 2-step workflow (Details → Review & Confirm)
-- Real-time exchange rate preview with fee calculation
-- ISO 20022 compliant messaging
+### 🌐 Transfers
+- Internal account transfer workflows are available where configured
+- External wire transfers are disabled until a verified payment processor is integrated
+- The application does not claim SWIFT, ISO 20022, or other payment-network connectivity
 
-### ₿ Crypto Wallet
-- 14 crypto assets with real market prices (via CoinGecko)
-- Live price ticker with 24h change indicators
-- Admin-managed deposit addresses
-- Market cap & volume data
+### ₿ Crypto
+- Market quotes are displayed when the external data source is available
+- Deposit-address administration is present; this does not establish custody or on-chain settlement
 
-### 🔐 Security
-- AES-256-GCM encryption
-- Biometric multi-factor authentication
+### 🔐 Authentication
+- Password and bank-PIN sign-in
+- Passwords and PINs are stored as one-way hashes
 - JWT-based session management
-- Rate-limited brute-force protection
-- TLS 1.3 transport security
+- Card issuance, biometrics, and authenticator-based two-factor authentication are not available
 
 ### 🛠️ Admin Panel
-- User management & KYC verification
-- Fund control (credit/debit any account)
-- Transaction status management
-- Crypto address management (14 presets)
-- Real-time notifications
+- User management and KYC status administration
+- Administrative account balance adjustments and transaction status management
+- Crypto-address administration
+
+> **Production limitations:** This application does not verify banking authorization, deposit-insurance coverage, payment-network connectivity, or card-program availability. It does not provide statement downloads or a configured support workflow. Do not represent it as a live bank or accept customer funds until those services, disclosures, controls, and required integrations have been independently established.
 
 ---
 
@@ -84,14 +80,11 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ### Vercel (Recommended)
 
-Preview deployments use Turso Cloud (libSQL) rather than a SQLite file on
-Vercel's ephemeral filesystem. Configure the Turso integration for the Preview
-environment and a separate strong `JWT_SECRET`. The integration provides
-`TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`. The Vercel build initializes the
-schema only when the remote database is empty; it never copies local records.
-
-This setup is Preview-only. Do not deploy it to Production until Production
-storage and any required data migration have been reviewed separately.
+All Vercel environments require a remote Turso/libSQL database plus a
+separate strong `JWT_SECRET`. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`
+in Vercel's environment settings. The app refuses to use Vercel's ephemeral
+filesystem as a database. See [DEPLOYMENT.md](./DEPLOYMENT.md) for schema
+setup and safe migration of an existing SQLite/Blob snapshot.
 
 ```bash
 vercel
@@ -147,6 +140,4 @@ Private — All rights reserved.
 
 ## 🤝 Support
 
-- Email: support@uzudigitalunion.com
-- Phone: +1 (800) UZU-BANK
-- 24/7 Live Chat available in-app
+The in-app support workflow is not configured. Use only contact details verified through official account materials.

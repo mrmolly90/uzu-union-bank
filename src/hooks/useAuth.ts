@@ -78,7 +78,6 @@ export function useApi() {
     dob?: string;
     address?: string;
     occupation?: string;
-    idNumber?: string;
   }) => {
     const result = await fetchApi<{ user: any; tokens: any }>('/auth/register', {
       method: 'POST',

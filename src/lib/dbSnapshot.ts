@@ -1,20 +1,35 @@
 /* ==========================================================================
    UZU UNION BANK — Database Snapshot Utility
-   Takes a point-in-time snapshot of user state from the database to verify
-   and display user store info instantly. Acts as a "verified checkpoint"
-   for data integrity across ALL system functions.
+   Takes a point-in-time snapshot of persisted user state for display.
    
    The snapshot captures:
    - User profile (from DB, not cached store) including transferPaused status
    - All accounts with current balances
    - Full transaction history (last 50)
-   - Crypto deposit addresses (live from DB when admin adds them)
    - Unread notifications
    - Account totals and verification hashes
    - Balance reflection after admin funding
    ========================================================================== */
 
 import { getPrisma } from './prisma';
+
+type CurrencyBalances = Record<string, number>;
+
+function sumBalancesByCurrency(accounts: Array<{ currency: string; balance: number }>): CurrencyBalances {
+  return accounts.reduce<CurrencyBalances>((totals, account) => {
+    totals[account.currency] = (totals[account.currency] || 0) + account.balance;
+    return totals;
+  }, {});
+}
+
+function mergeCurrencyBalances(...groups: CurrencyBalances[]): CurrencyBalances {
+  return groups.reduce<CurrencyBalances>((totals, group) => {
+    for (const [currency, balance] of Object.entries(group)) {
+      totals[currency] = (totals[currency] || 0) + balance;
+    }
+    return totals;
+  }, {});
+}
 
 export interface DbSnapshot {
   /** ISO timestamp when the snapshot was taken */
@@ -26,7 +41,6 @@ export interface DbSnapshot {
     fullName: string;
     countryCode: string;
     kycStatus: string;
-    twoFactorEnabled: boolean;
     transferPaused: boolean;
     phone: string | null;
     dob: string | null;
@@ -47,9 +61,9 @@ export interface DbSnapshot {
   }>;
   /** Account summary by type */
   summary: {
-    checking: { count: number; totalBalance: number; currencies: string[] };
-    savings: { count: number; totalBalance: number; currencies: string[] };
-    totalPortfolio: number;
+    checking: { count: number; balancesByCurrency: CurrencyBalances };
+    savings: { count: number; balancesByCurrency: CurrencyBalances };
+    balancesByCurrency: CurrencyBalances;
     homeCurrency: string;
   };
   /** Full transaction history (last 50) */
@@ -62,24 +76,6 @@ export interface DbSnapshot {
     status: string;
     createdAt: string;
   }>;
-  /** Crypto deposit addresses — live from DB, reflects admin additions instantly */
-  cryptoAddresses: Array<{
-    symbol: string;
-    name: string;
-    network: string;
-    address: string;
-    minDeposit: string;
-    isActive: boolean;
-  }>;
-  /** User's crypto deposit requests — live from DB */
-  cryptoDeposits: Array<{
-    id: string;
-    symbol: string;
-    amount: string;
-    blockchainTxHash: string;
-    status: string;
-    createdAt: string;
-  }>;
   /** Unread notifications count */
   unreadNotifications: number;
   /** Verification hash for data integrity */
@@ -87,13 +83,11 @@ export interface DbSnapshot {
   /** System health indicators */
   health: {
     dbConnected: boolean;
-    blobSynced: boolean;
-    lastSyncTime: string | null;
   };
 }
 
 /**
- * Take a database snapshot for a user — a verified point-in-time capture
+ * Take a database snapshot for a user — a point-in-time capture
  * of all user state from the database, bypassing any cached/stale store data.
  * This is the "unsnapshot" mechanism that displays live DB state.
  */
@@ -101,13 +95,13 @@ export async function takeUserSnapshot(userId: string, homeCurrency?: string): P
   const prisma = await getPrisma();
   const timestamp = new Date().toISOString();
 
-  // Fetch all user data in parallel — including crypto addresses, deposits, and full tx history
-  const [user, accounts, recentTransactions, unreadCount, cryptoAddresses, cryptoDeposits] = await Promise.all([
+  // Fetch user state without exposing configured crypto addresses or unverified claims.
+  const [user, accounts, recentTransactions, unreadCount] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
       select: {
         id: true, email: true, fullName: true, countryCode: true,
-        kycStatus: true, twoFactorEnabled: true, transferPaused: true,
+        kycStatus: true, transferPaused: true,
         phone: true, dob: true, address: true, occupation: true,
         idNumber: true, createdAt: true,
       },
@@ -129,15 +123,6 @@ export async function takeUserSnapshot(userId: string, homeCurrency?: string): P
     prisma.notification.count({
       where: { userId, read: false },
     }),
-    prisma.cryptoAddress.findMany({
-      where: { isActive: true },
-      orderBy: { symbol: 'asc' },
-    }),
-    prisma.cryptoDeposit.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
-      take: 20,
-    }),
   ]);
 
   if (!user) {
@@ -150,23 +135,16 @@ export async function takeUserSnapshot(userId: string, homeCurrency?: string): P
   const checkingAccounts = accounts.filter(a => a.accountType === 'CHECKING');
   const savingsAccounts = accounts.filter(a => a.accountType === 'SAVINGS');
 
-  const checkingCurrencies: string[] = [];
-  checkingAccounts.forEach(a => { if (!checkingCurrencies.includes(a.currency)) checkingCurrencies.push(a.currency); });
-  const savingsCurrencies: string[] = [];
-  savingsAccounts.forEach(a => { if (!savingsCurrencies.includes(a.currency)) savingsCurrencies.push(a.currency); });
-
   const summary = {
     checking: {
       count: checkingAccounts.length,
-      totalBalance: checkingAccounts.reduce((s, a) => s + Number(a.balance), 0),
-      currencies: checkingCurrencies,
+      balancesByCurrency: sumBalancesByCurrency(checkingAccounts.map(a => ({ currency: a.currency, balance: Number(a.balance) }))),
     },
     savings: {
       count: savingsAccounts.length,
-      totalBalance: savingsAccounts.reduce((s, a) => s + Number(a.balance), 0),
-      currencies: savingsCurrencies,
+      balancesByCurrency: sumBalancesByCurrency(savingsAccounts.map(a => ({ currency: a.currency, balance: Number(a.balance) }))),
     },
-    totalPortfolio: accounts.reduce((s, a) => s + Number(a.balance), 0),
+    balancesByCurrency: sumBalancesByCurrency(accounts.map(a => ({ currency: a.currency, balance: Number(a.balance) }))),
     homeCurrency: effectiveHomeCurrency,
   };
 
@@ -209,28 +187,10 @@ export async function takeUserSnapshot(userId: string, homeCurrency?: string): P
       status: t.status,
       createdAt: t.createdAt.toISOString(),
     })),
-    cryptoAddresses: cryptoAddresses.map(c => ({
-      symbol: c.symbol,
-      name: c.name,
-      network: c.network,
-      address: c.address,
-      minDeposit: c.minDeposit,
-      isActive: c.isActive,
-    })),
-    cryptoDeposits: cryptoDeposits.map(d => ({
-      id: d.id,
-      symbol: d.symbol,
-      amount: d.amount,
-      blockchainTxHash: d.blockchainTxHash,
-      status: d.status,
-      createdAt: d.createdAt.toISOString(),
-    })),
     unreadNotifications: unreadCount,
     verificationHash,
     health: {
       dbConnected: true,
-      blobSynced: !!process.env.VERCEL && !!process.env.BLOB_READ_WRITE_TOKEN,
-      lastSyncTime: timestamp,
     },
   };
 }
@@ -259,20 +219,19 @@ export interface AdminSnapshot {
       balance: number;
       isActive: boolean;
     }>;
-    totalBalance: number;
-    checkingBalance: number;
-    savingsBalance: number;
+    balancesByCurrency: CurrencyBalances;
+    checkingBalancesByCurrency: CurrencyBalances;
+    savingsBalancesByCurrency: CurrencyBalances;
     notificationCount: number;
   }>;
   stats: {
     totalUsers: number;
-    totalBalance: number;
-    totalChecking: number;
-    totalSavings: number;
+    balancesByCurrency: CurrencyBalances;
+    checkingBalancesByCurrency: CurrencyBalances;
+    savingsBalancesByCurrency: CurrencyBalances;
     pendingTransactions: number;
     settledTransactions: number;
-    verifiedKyc: number;
-    pendingCryptoDeposits: number;
+    pendingCryptoClaims: number;
   };
   verificationHash: string;
 }
@@ -287,7 +246,7 @@ export async function takeAdminSnapshot(): Promise<AdminSnapshot> {
   const timestamp = new Date().toISOString();
 
   // Fetch all users with accounts and notification counts in parallel
-  const [allUsers, pendingTxCount, settledTxCount, pendingCryptoDepositsCount] = await Promise.all([
+  const [allUsers, pendingTxCount, settledTxCount, pendingCryptoClaimsCount] = await Promise.all([
     prisma.user.findMany({
       include: {
         accounts: {
@@ -320,13 +279,9 @@ export async function takeAdminSnapshot(): Promise<AdminSnapshot> {
       balance: Number(a.balance),
       isActive: a.isActive,
     }));
-    const totalBalance = accounts.reduce((s, a) => s + a.balance, 0);
-    const checkingBalance = accounts
-      .filter(a => a.accountType === 'CHECKING')
-      .reduce((s, a) => s + a.balance, 0);
-    const savingsBalance = accounts
-      .filter(a => a.accountType === 'SAVINGS')
-      .reduce((s, a) => s + a.balance, 0);
+    const balancesByCurrency = sumBalancesByCurrency(accounts);
+    const checkingBalancesByCurrency = sumBalancesByCurrency(accounts.filter(a => a.accountType === 'CHECKING'));
+    const savingsBalancesByCurrency = sumBalancesByCurrency(accounts.filter(a => a.accountType === 'SAVINGS'));
 
     return {
       id: u.id,
@@ -337,29 +292,28 @@ export async function takeAdminSnapshot(): Promise<AdminSnapshot> {
       transferPaused: u.transferPaused ?? false,
       createdAt: u.createdAt.toISOString(),
       accounts,
-      totalBalance,
-      checkingBalance,
-      savingsBalance,
+      balancesByCurrency,
+      checkingBalancesByCurrency,
+      savingsBalancesByCurrency,
       notificationCount: u._count.notifications,
     };
   });
 
   const stats = {
     totalUsers: users.length,
-    totalBalance: users.reduce((s, u) => s + u.totalBalance, 0),
-    totalChecking: users.reduce((s, u) => s + u.checkingBalance, 0),
-    totalSavings: users.reduce((s, u) => s + u.savingsBalance, 0),
+    balancesByCurrency: mergeCurrencyBalances(...users.map(u => u.balancesByCurrency)),
+    checkingBalancesByCurrency: mergeCurrencyBalances(...users.map(u => u.checkingBalancesByCurrency)),
+    savingsBalancesByCurrency: mergeCurrencyBalances(...users.map(u => u.savingsBalancesByCurrency)),
     pendingTransactions: pendingTxCount,
     settledTransactions: settledTxCount,
-    verifiedKyc: users.filter(u => u.kycStatus === 'VERIFIED').length,
-    pendingCryptoDeposits: pendingCryptoDepositsCount,
+    pendingCryptoClaims: pendingCryptoClaimsCount,
   };
 
   // Generate verification hash
   const { createHash } = await import('crypto');
   const rawForHash = [
     users.length,
-    users.map(u => `${u.id}:${u.totalBalance}`).join('|'),
+    users.map(u => `${u.id}:${JSON.stringify(u.balancesByCurrency)}`).join('|'),
     timestamp,
   ].join('::');
   const verificationHash = createHash('sha256').update(rawForHash).digest('hex').slice(0, 16);

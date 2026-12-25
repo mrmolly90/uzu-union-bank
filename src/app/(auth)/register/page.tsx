@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Shield, Sparkles, Wallet, KeyRound, Lock, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, Shield, Wallet, KeyRound, Lock, CheckCircle2 } from 'lucide-react';
 import { COUNTRIES } from '@/lib/countries';
 
 export default function RegisterPage() {
@@ -15,7 +15,7 @@ export default function RegisterPage() {
   const [form, setForm] = useState({
     email: '', password: '', confirmPassword: '',
     fullName: '', countryCode: '', phone: '', dob: '',
-    address: '', occupation: '', idNumber: '',
+    address: '', occupation: '',
     bankPin: '', confirmBankPin: '',
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -67,7 +67,6 @@ export default function RegisterPage() {
           dob: form.dob,
           address: form.address,
           occupation: form.occupation,
-          idNumber: form.idNumber,
         }),
       });
       if (!res.ok) {
@@ -133,16 +132,16 @@ export default function RegisterPage() {
               <span className="text-xl font-extrabold tracking-tight text-white">
                 UZU <span className="text-uzu-yellow">UNION</span>
               </span>
-              <span className="block text-[10px] uppercase tracking-widest text-gray-500 font-mono">Smarter Banking</span>
+              <span className="block text-[10px] uppercase tracking-widest text-gray-500 font-mono">Account Access</span>
             </div>
           </div>
-          <h2 className="text-3xl font-bold text-white mb-4 leading-tight">Open Your Free <span className="text-gradient-yellow">Account</span></h2>
-          <p className="text-gray-400 text-sm leading-relaxed mb-10">Secure your account with a password and 4-digit bank PIN. Get started in under 5 minutes.</p>
+          <h2 className="text-3xl font-bold text-white mb-4 leading-tight">Create Your <span className="text-gradient-yellow">Account</span></h2>
+          <p className="text-gray-400 text-sm leading-relaxed mb-10">Create your profile and sign in with your email, password, and bank PIN.</p>
           <div className="space-y-4">
             {[
-              { icon: Shield, text: 'AES-256-GCM encrypted data at rest & in transit' },
-              { icon: Sparkles, text: 'AI-powered 24/7 fraud detection system' },
-              { icon: Wallet, text: 'Biometric MFA with hardware security key support' },
+              { icon: KeyRound, text: 'Email, password, and bank PIN sign-in' },
+              { icon: Shield, text: 'Passwords and PINs are stored as one-way hashes' },
+              { icon: Wallet, text: 'Checking and savings account tracking' },
             ].map((item, i) => (
               <div key={i} className="flex items-center gap-4 text-sm text-gray-300">
                 <div className="w-8 h-8 rounded-lg bg-uzu-yellow/10 border border-uzu-yellow/20 flex items-center justify-center text-uzu-yellow shrink-0">
@@ -224,12 +223,8 @@ export default function RegisterPage() {
                   value={form.phone} onChange={(e) => updateField('phone', e.target.value)} error={errors.phone} />
                 <Input label="Residential Address" id="reg-address" type="text" placeholder="Street, City, Postal Code"
                   value={form.address} onChange={(e) => updateField('address', e.target.value)} />
-                <div className="grid grid-cols-2 gap-3">
-                  <Input label="Occupation" id="reg-occ" type="text" placeholder="e.g. Engineer"
-                    value={form.occupation} onChange={(e) => updateField('occupation', e.target.value)} />
-                  <Input label="National ID / Passport" id="reg-id" type="text" placeholder="Field-level encrypted"
-                    value={form.idNumber} onChange={(e) => updateField('idNumber', e.target.value)} />
-                </div>
+                <Input label="Occupation" id="reg-occ" type="text" placeholder="e.g. Engineer"
+                  value={form.occupation} onChange={(e) => updateField('occupation', e.target.value)} />
                 <div className="flex gap-3 pt-2">
                   <Button type="button" variant="secondary" className="flex-1" onClick={prevStep}>Back</Button>
                   <Button type="button" className="flex-1" onClick={nextStep}>Continue</Button>
@@ -256,7 +251,7 @@ export default function RegisterPage() {
                     <Lock size={16} />
                   </div>
                   <p className="text-xs text-gray-400 leading-relaxed">
-                    Your PIN is encrypted with AES-256 and never stored in plain text. Do not share it with anyone.
+                    The application stores a one-way hash rather than your PIN itself. Do not share your PIN with anyone.
                   </p>
                 </div>
                 <Input

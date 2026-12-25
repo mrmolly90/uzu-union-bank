@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getPrisma, syncDbToBlob, resetPrisma, unsnapshotBeforeRead, unsnapshotBeforeWrite, withUnsnapshotForce } from '@/lib/prisma';
+import { getPrisma, unsnapshotBeforeRead, withUnsnapshotForce } from '@/lib/prisma';
 import { verifyAccessToken } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
@@ -41,64 +41,21 @@ export async function GET(req: NextRequest) {
 
 /**
  * POST /api/crypto/deposits
- * Submit a crypto deposit request with amount and blockchain tx hash.
+ * Deposit submissions are unavailable until on-chain verification is integrated.
  */
 export async function POST(req: NextRequest) {
-  try {
-    const authHeader = req.headers.get('authorization');
-    if (!authHeader?.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'No token provided.' }, { status: 401 });
-    }
-
-    const decoded = verifyAccessToken(authHeader.slice(7));
-    if (!decoded) {
-      return NextResponse.json({ error: 'Invalid or expired token.' }, { status: 401 });
-    }
-
-    const body = await req.json();
-    const { symbol, amount, blockchainTxHash } = body;
-
-    if (!symbol || !amount || !blockchainTxHash) {
-      return NextResponse.json({ error: 'symbol, amount, and blockchainTxHash are required.' }, { status: 400 });
-    }
-
-    // Download freshest Blob BEFORE the write so we operate on merged data
-    await unsnapshotBeforeWrite();
-
-    const prisma = await getPrisma();
-
-    // Create the deposit request
-    const deposit = await prisma.cryptoDeposit.create({
-      data: {
-        userId: decoded.sub,
-        symbol: symbol.toUpperCase(),
-        amount,
-        blockchainTxHash,
-        status: 'PENDING',
-      },
-    });
-
-    // Notify user
-    await prisma.notification.create({
-      data: {
-        userId: decoded.sub,
-        title: 'Crypto Deposit Submitted',
-        message: `${amount} ${symbol.toUpperCase()} deposit submitted for verification. TX: ${blockchainTxHash.slice(0, 16)}...`,
-        type: 'INFO',
-      },
-    });
-
-    // Persist DB to Blob
-    try {
-      await syncDbToBlob();
-      await resetPrisma();
-    } catch (syncErr) {
-      console.error('[Crypto Deposits POST] Blob sync failed (non-fatal):', syncErr);
-    }
-
-    return NextResponse.json({ deposit, message: 'Deposit submitted for verification.' }, { status: 201 });
-  } catch (err) {
-    console.error('[Crypto Deposits POST]', err);
-    return NextResponse.json({ error: 'Failed to submit deposit.' }, { status: 500 });
+  const authHeader = req.headers.get('authorization');
+  if (!authHeader?.startsWith('Bearer ')) {
+    return NextResponse.json({ error: 'No token provided.' }, { status: 401 });
   }
+
+  const decoded = verifyAccessToken(authHeader.slice(7));
+  if (!decoded) {
+    return NextResponse.json({ error: 'Invalid or expired token.' }, { status: 401 });
+  }
+
+  return NextResponse.json(
+    { error: 'Crypto deposits are unavailable until on-chain verification is configured.' },
+    { status: 503 }
+  );
 }

@@ -9,6 +9,7 @@ CREATE TABLE "User" (
     "kycStatus" TEXT NOT NULL DEFAULT 'PENDING',
     "twoFactorEnabled" BOOLEAN NOT NULL DEFAULT false,
     "twoFactorSecret" TEXT,
+    "transferPaused" BOOLEAN NOT NULL DEFAULT false,
     "phone" TEXT,
     "dob" TEXT,
     "address" TEXT,

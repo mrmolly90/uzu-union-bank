@@ -17,13 +17,11 @@ export interface UserProfile {
   fullName: string;
   countryCode: string;
   kycStatus: KycStatus;
-  twoFactorEnabled: boolean;
   transferPaused?: boolean;
   phone?: string;
   dob?: string;
   address?: string;
   occupation?: string;
-  idNumber?: string;
   createdAt: string;
 }
 

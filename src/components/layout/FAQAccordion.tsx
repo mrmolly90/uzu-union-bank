@@ -1,44 +1,40 @@
 'use client';
 
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 
 const faqs = [
   {
-    q: 'How is my data encrypted?',
-    a: 'We use AES-256-GCM encryption for all data at rest and TLS 1.3 for data in transit — the same standards used by governments and militaries worldwide. Your financial data is never stored in plain text.',
+    q: 'How do I sign in?',
+    a: 'Sign-in uses your email address and password, followed by your bank PIN.',
   },
   {
-    q: 'What authentication methods do you support?',
-    a: 'Sign-in currently uses your email, password, and 4-digit bank PIN. Authenticator apps, biometrics, SMS codes, and hardware security keys are not currently available.',
+    q: 'What can I do from the dashboard?',
+    a: 'The dashboard can show your recorded account balances and transactions. Some transfer workflows are available when the required account and server configuration are in place.',
   },
   {
-    q: 'How does fraud monitoring work?',
-    a: 'Our AI-powered system analyzes every transaction in real-time, learning your spending patterns to detect anomalies. Suspicious activity triggers instant push notifications, and you can freeze your cards immediately from the app.',
+    q: 'Can I get a payment card or download a statement?',
+    a: 'Card issuance and statement downloads are not available in this application yet.',
   },
   {
-    q: 'Is my account insured?',
-    a: 'Yes. Deposits are FDIC insured up to $250,000 per depositor. Additionally, we maintain a HSM-backed security infrastructure with multi-signature authorization for all high-value transactions.',
+    q: 'Are my deposits FDIC insured?',
+    a: 'This site does not verify deposit-insurance coverage or identify an insured partner institution. Confirm the institution and its official disclosures before depositing funds.',
   },
   {
-    q: 'What happens if my device is lost or stolen?',
-    a: 'You can instantly freeze all accounts and cards from any other device via our web portal. Our 24/7 support team can also assist with device de-authorization and account recovery with identity verification.',
+    q: 'Does this application support biometrics or two-factor authentication?',
+    a: 'Biometric sign-in and authenticator-based two-factor authentication are not currently offered in the application.',
   },
   {
-    q: 'How do you protect against phishing?',
-    a: 'We never ask for your password, PIN, or 2FA codes via email, phone, or SMS. Our platform includes anti-phishing codes, session monitoring, and rate-limited login attempts to prevent brute-force attacks.',
+    q: 'Are displayed exchange rates guaranteed?',
+    a: 'Exchange-rate data may be unavailable or change. Any displayed quote should be confirmed before relying on it for a transaction.',
   },
 ];
 
 export function FAQAccordion() {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
 
-  const toggle = (i: number) => {
-    setOpenIndex(openIndex === i ? null : i);
-  };
-
   return (
-    <section className="relative z-10 py-24 px-4 sm:px-6 lg:px-8 max-w-3xl mx-auto" aria-label="Frequently asked questions">
+    <section id="faq" className="relative z-10 py-24 px-4 sm:px-6 lg:px-8 max-w-3xl mx-auto scroll-mt-24" aria-label="Frequently asked questions">
       <div className="text-center space-y-4 mb-14">
         <span className="text-xs font-mono text-bybit-yellow tracking-widest uppercase font-semibold">FAQ</span>
         <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-white">
@@ -49,37 +45,34 @@ export function FAQAccordion() {
       <div className="space-y-3">
         {faqs.map((faq, i) => {
           const isOpen = openIndex === i;
+          const answerId = `faq-answer-${i}`;
           return (
-            <div
-              key={i}
-              className="rounded-2xl bg-bybit-surface border border-bybit-border overflow-hidden transition-all duration-300"
-            >
+            <article key={faq.q} className="rounded-2xl bg-bybit-surface border border-bybit-border overflow-hidden transition-all duration-300">
               <button
+                type="button"
                 className="w-full flex items-center justify-between px-6 py-5 text-left text-white font-medium hover:bg-bybit-elevated transition-colors"
-                onClick={() => toggle(i)}
+                onClick={() => setOpenIndex(isOpen ? null : i)}
                 aria-expanded={isOpen}
-                aria-controls={`faq-answer-${i}`}
+                aria-controls={answerId}
               >
                 <span className="text-sm sm:text-base pr-4">{faq.q}</span>
                 <ChevronDown
                   size={18}
-                  className={`text-bybit-yellow shrink-0 transition-transform duration-300 ${
-                    isOpen ? 'rotate-180' : ''
-                  }`}
+                  aria-hidden="true"
+                  className={`text-bybit-yellow shrink-0 transition-transform duration-300 ${isOpen ? 'rotate-180' : ''}`}
                 />
               </button>
               <div
-                id={`faq-answer-${i}`}
+                id={answerId}
                 role="region"
-                className={`overflow-hidden transition-all duration-300 ${
-                  isOpen ? 'max-h-96 opacity-100' : 'max-h-0 opacity-0'
-                }`}
+                aria-hidden={!isOpen}
+                className={`overflow-hidden transition-all duration-300 ${isOpen ? 'max-h-96 opacity-100' : 'max-h-0 opacity-0'}`}
               >
                 <div className="px-6 pb-5 text-sm text-slate-400 leading-relaxed">
                   {faq.a}
                 </div>
               </div>
-            </div>
+            </article>
           );
         })}
       </div>

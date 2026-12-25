@@ -15,8 +15,9 @@ export default function Background3D() {
     const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
 
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     currentMount.appendChild(renderer.domElement);
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     // Particle Field Network
     const particlesGeometry = new THREE.BufferGeometry();
@@ -70,9 +71,8 @@ export default function Background3D() {
       mouseX = (event.clientX / window.innerWidth) - 0.5;
       mouseY = (event.clientY / window.innerHeight) - 0.5;
     };
-    window.addEventListener('mousemove', handleMouseMove);
+    if (!reducedMotion) window.addEventListener('mousemove', handleMouseMove);
 
-    // Animation Loop
     let animationFrameId: number;
     const animate = () => {
       animationFrameId = requestAnimationFrame(animate);
@@ -93,22 +93,33 @@ export default function Background3D() {
       renderer.render(scene, camera);
     };
 
-    animate();
+    if (reducedMotion) {
+      renderer.render(scene, camera);
+    } else {
+      animate();
+    }
 
     const handleResize = () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
+      if (reducedMotion) renderer.render(scene, camera);
     };
     window.addEventListener('resize', handleResize);
 
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
+      if (!reducedMotion) window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('resize', handleResize);
-      cancelAnimationFrame(animationFrameId);
+      if (animationFrameId) cancelAnimationFrame(animationFrameId);
       if (currentMount.contains(renderer.domElement)) {
         currentMount.removeChild(renderer.domElement);
       }
+      particlesGeometry.dispose();
+      particlesMaterial.dispose();
+      torusGeometry.dispose();
+      torusMaterial.dispose();
+      ringGeometry.dispose();
+      ringMaterial.dispose();
       renderer.dispose();
     };
   }, []);
