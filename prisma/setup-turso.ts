@@ -69,7 +69,35 @@ async function main() {
       return;
     }
 
-    if (missingTables.length > 0) {
+    if (missingTables.length === 1 && missingTables[0] === 'CryptoDeposit') {
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS "CryptoDeposit" (
+          "id" TEXT NOT NULL PRIMARY KEY,
+          "userId" TEXT NOT NULL,
+          "symbol" TEXT NOT NULL,
+          "amount" TEXT NOT NULL,
+          "blockchainTxHash" TEXT NOT NULL,
+          "status" TEXT NOT NULL DEFAULT 'PENDING',
+          "adminId" TEXT,
+          "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "updatedAt" DATETIME NOT NULL,
+          CONSTRAINT "CryptoDeposit_userId_fkey"
+            FOREIGN KEY ("userId") REFERENCES "User" ("id")
+            ON DELETE RESTRICT ON UPDATE CASCADE
+        )
+      `);
+
+      const updatedResult = await client.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+      );
+      const updatedTables = new Set(updatedResult.rows.map((row) => String(row.name)));
+      const stillMissing = requiredTables.filter((table) => !updatedTables.has(table));
+      if (stillMissing.length > 0) {
+        throw new Error(`Schema update is incomplete; missing tables: ${stillMissing.join(', ')}.`);
+      }
+
+      console.log('Added the missing CryptoDeposit table without changing existing records.');
+    } else if (missingTables.length > 0) {
       throw new Error(
         `Database is non-empty but missing required tables (${missingTables.join(', ')}); refusing to alter it.`
       );
