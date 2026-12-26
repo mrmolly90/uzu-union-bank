@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getPrisma, unsnapshotBeforeRead, withUnsnapshotForce } from '@/lib/prisma';
+import { getPrisma, withDatabaseRetry } from '@/lib/prisma';
 import { verifyAccessToken } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
@@ -20,10 +20,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid or expired token.' }, { status: 401 });
     }
 
-    // Proactive unsnapshot: download freshest Blob BEFORE reading
-    await unsnapshotBeforeRead();
-
-    const deposits = await withUnsnapshotForce('Crypto Deposits GET', async () => {
+    const deposits = await withDatabaseRetry('Crypto Deposits GET', async () => {
       const prisma = await getPrisma();
       return prisma.cryptoDeposit.findMany({
         where: { userId: decoded.sub },

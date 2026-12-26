@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getPrisma, syncDbToBlob, resetPrisma, unsnapshotBeforeRead, unsnapshotBeforeWrite, withUnsnapshotForce } from '@/lib/prisma';
+import { getPrisma, withDatabaseRetry } from '@/lib/prisma';
 import { verifyAccessToken } from '@/lib/auth';
 
 /**
@@ -26,10 +26,7 @@ export async function GET(req: NextRequest) {
     const decoded = verifyAccessToken(auth.slice(7));
     if (!decoded) return NextResponse.json({ error: 'Invalid token' }, { status: 401 });
 
-    // Proactive unsnapshot: download freshest Blob BEFORE reading
-    await unsnapshotBeforeRead();
-
-    const notifications = await withUnsnapshotForce('Notifications GET', async () => {
+    const notifications = await withDatabaseRetry('Notifications GET', async () => {
       const prisma = await getPrisma();
       return prisma.notification.findMany({
         where: { userId: decoded.sub },
@@ -47,9 +44,6 @@ export async function GET(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    // Download freshest Blob BEFORE the write so we operate on merged data
-    await unsnapshotBeforeWrite();
-
     const prisma = await getPrisma();
     const auth = req.headers.get('authorization');
     if (!auth?.startsWith('Bearer ')) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -61,14 +55,6 @@ export async function PATCH(req: NextRequest) {
       await prisma.notification.update({ where: { id }, data: { read: true } });
     } else {
       await prisma.notification.updateMany({ where: { userId: decoded.sub }, data: { read: true } });
-    }
-
-    // Persist read status to Blob
-    try {
-      await syncDbToBlob();
-      await resetPrisma();
-    } catch (syncErr) {
-      console.error('[Notifications PATCH] Blob sync failed (non-fatal):', syncErr);
     }
 
     return NextResponse.json({ success: true });

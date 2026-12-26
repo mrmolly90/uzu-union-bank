@@ -11,7 +11,12 @@
    - Balance reflection after admin funding
    ========================================================================== */
 
+import { createHash } from 'node:crypto';
 import { getPrisma } from './prisma';
+import { getCurrencyByCountryCode } from './countries';
+import type { DbSnapshot } from '@/types/snapshot';
+
+export type { DbSnapshot } from '@/types/snapshot';
 
 type CurrencyBalances = Record<string, number>;
 
@@ -31,65 +36,24 @@ function mergeCurrencyBalances(...groups: CurrencyBalances[]): CurrencyBalances 
   }, {});
 }
 
-export interface DbSnapshot {
-  /** ISO timestamp when the snapshot was taken */
-  timestamp: string;
-  /** User profile data directly from DB */
-  user: {
-    id: string;
-    email: string;
-    fullName: string;
-    countryCode: string;
-    kycStatus: string;
-    transferPaused: boolean;
-    phone: string | null;
-    dob: string | null;
-    address: string | null;
-    occupation: string | null;
-    idNumber: string | null;
-    createdAt: string;
-  };
-  /** All accounts with current balances */
-  accounts: Array<{
-    id: string;
-    accountNumber: string;
-    accountType: string;
-    currency: string;
-    balance: number;
-    ledgerLockedBalance: number;
-    isActive: boolean;
-  }>;
-  /** Account summary by type */
-  summary: {
-    checking: { count: number; balancesByCurrency: CurrencyBalances };
-    savings: { count: number; balancesByCurrency: CurrencyBalances };
-    balancesByCurrency: CurrencyBalances;
-    homeCurrency: string;
-  };
-  /** Full transaction history (last 50) */
-  recentTransactions: Array<{
-    id: string;
-    sourceAmount: number;
-    sourceCurrency: string;
-    destinationAmount: number;
-    destinationCurrency: string;
-    status: string;
-    createdAt: string;
-  }>;
-  /** Unread notifications count */
-  unreadNotifications: number;
-  /** Verification hash for data integrity */
-  verificationHash: string;
-  /** System health indicators */
-  health: {
-    dbConnected: boolean;
+function createVerificationHash(data: unknown): string {
+  return createHash('sha256').update(JSON.stringify(data)).digest('hex');
+}
+
+function userSnapshotHashData(snapshot: Omit<DbSnapshot, 'verificationHash'>) {
+  return {
+    user: snapshot.user,
+    accounts: [...snapshot.accounts].sort((a, b) => a.id.localeCompare(b.id)),
+    summary: snapshot.summary,
+    recentTransactions: [...snapshot.recentTransactions].sort((a, b) => a.id.localeCompare(b.id)),
+    unreadNotifications: snapshot.unreadNotifications,
+    health: snapshot.health,
   };
 }
 
 /**
  * Take a database snapshot for a user — a point-in-time capture
- * of all user state from the database, bypassing any cached/stale store data.
- * This is the "unsnapshot" mechanism that displays live DB state.
+ * of all user state from the configured database.
  */
 export async function takeUserSnapshot(userId: string, homeCurrency?: string): Promise<DbSnapshot> {
   const prisma = await getPrisma();
@@ -108,11 +72,11 @@ export async function takeUserSnapshot(userId: string, homeCurrency?: string): P
     }),
     prisma.account.findMany({
       where: { userId },
-      orderBy: [{ accountType: 'asc' }, { currency: 'asc' }],
+      orderBy: [{ accountType: 'asc' }, { currency: 'asc' }, { id: 'asc' }],
     }),
     prisma.transaction.findMany({
       where: { initiatedById: userId },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 50,
       select: {
         id: true, sourceAmount: true, sourceCurrency: true,
@@ -129,7 +93,7 @@ export async function takeUserSnapshot(userId: string, homeCurrency?: string): P
     throw new Error('User not found in database');
   }
 
-  const effectiveHomeCurrency = homeCurrency || 'USD';
+  const effectiveHomeCurrency = homeCurrency || getCurrencyByCountryCode(user.countryCode);
 
   // Build account summary
   const checkingAccounts = accounts.filter(a => a.accountType === 'CHECKING');
@@ -148,24 +112,20 @@ export async function takeUserSnapshot(userId: string, homeCurrency?: string): P
     homeCurrency: effectiveHomeCurrency,
   };
 
-  // Generate verification hash from data
-  const rawForHash = [
-    userId,
-    accounts.map(a => `${a.id}:${a.balance}:${a.currency}`).join('|'),
-    recentTransactions.length,
-    unreadCount,
-    timestamp,
-  ].join('::');
-
-  // Simple SHA-256 hash using Web Crypto via Node
-  const { createHash } = await import('crypto');
-  const verificationHash = createHash('sha256').update(rawForHash).digest('hex').slice(0, 16);
-
-  return {
+  const snapshotData = {
     timestamp,
     user: {
-      ...user,
-      transferPaused: user.transferPaused ?? false,
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      countryCode: user.countryCode,
+      kycStatus: user.kycStatus,
+      transferPaused: user.transferPaused,
+      phone: user.phone,
+      dob: user.dob,
+      address: user.address,
+      occupation: user.occupation,
+      idNumber: user.idNumber,
       createdAt: user.createdAt.toISOString(),
     },
     accounts: accounts.map(a => ({
@@ -188,18 +148,19 @@ export async function takeUserSnapshot(userId: string, homeCurrency?: string): P
       createdAt: t.createdAt.toISOString(),
     })),
     unreadNotifications: unreadCount,
-    verificationHash,
-    health: {
-      dbConnected: true,
-    },
+    health: { dbConnected: true },
+  } satisfies Omit<DbSnapshot, 'verificationHash'>;
+
+  return {
+    ...snapshotData,
+    verificationHash: createVerificationHash(userSnapshotHashData(snapshotData)),
   };
 }
 
 /**
  * AdminSnapshot — a system-wide view of all users with their accounts and balances.
  * Used by the admin panel to display all registered users from the live DB.
- * This is the "unsnapshot" mechanism for admin: reads directly from DB,
- * bypassing any cached data, so new users appear instantly.
+ * Reads directly from the database so new users appear in the next refresh.
  */
 export interface AdminSnapshot {
   timestamp: string;
@@ -238,7 +199,7 @@ export interface AdminSnapshot {
 
 /**
  * Take a system-wide admin snapshot — ALL users with their accounts,
- * balances, and stats. Reads directly from DB for instant verification.
+ * balances, and database-wide transaction/deposit counts.
  * This ensures admin always sees every registered user.
  */
 export async function takeAdminSnapshot(): Promise<AdminSnapshot> {
@@ -250,6 +211,7 @@ export async function takeAdminSnapshot(): Promise<AdminSnapshot> {
     prisma.user.findMany({
       include: {
         accounts: {
+          orderBy: [{ accountType: 'asc' }, { currency: 'asc' }, { id: 'asc' }],
           select: {
             id: true, accountNumber: true, accountType: true,
             currency: true, balance: true, isActive: true,
@@ -257,7 +219,7 @@ export async function takeAdminSnapshot(): Promise<AdminSnapshot> {
         },
         _count: { select: { notifications: { where: { read: false } } } },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     }),
     prisma.transaction.count({
       where: { status: { in: ['INITIATED', 'HASHED', 'MULTISIG_PENDING'] } },
@@ -310,13 +272,20 @@ export async function takeAdminSnapshot(): Promise<AdminSnapshot> {
   };
 
   // Generate verification hash
-  const { createHash } = await import('crypto');
-  const rawForHash = [
-    users.length,
-    users.map(u => `${u.id}:${JSON.stringify(u.balancesByCurrency)}`).join('|'),
-    timestamp,
-  ].join('::');
-  const verificationHash = createHash('sha256').update(rawForHash).digest('hex').slice(0, 16);
+  const verificationHash = createVerificationHash({
+    users: users.map(user => ({
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      countryCode: user.countryCode,
+      kycStatus: user.kycStatus,
+      transferPaused: user.transferPaused,
+      createdAt: user.createdAt,
+      accounts: [...user.accounts].sort((a, b) => a.id.localeCompare(b.id)),
+      notificationCount: user.notificationCount,
+    })).sort((a, b) => a.id.localeCompare(b.id)),
+    stats,
+  });
 
   return { timestamp, users, stats, verificationHash };
 }
@@ -331,29 +300,41 @@ export async function verifySnapshot(snapshot: DbSnapshot): Promise<{
   discrepancies: string[];
 }> {
   try {
-    const fresh = await takeUserSnapshot(snapshot.user.id, snapshot.summary.homeCurrency);
+    const fresh = await takeUserSnapshot(snapshot.user.id);
     const discrepancies: string[] = [];
 
-    // Compare key values
-    if (fresh.verificationHash !== snapshot.verificationHash) {
-      // Check specific fields for discrepancies
+    const suppliedContentHash = createVerificationHash(userSnapshotHashData(snapshot));
+    if (suppliedContentHash !== snapshot.verificationHash) {
+      discrepancies.push('Snapshot data failed its integrity check.');
+    }
+    if (fresh.verificationHash !== suppliedContentHash) {
+      discrepancies.push('Snapshot contents no longer match the current database state.');
+      const oldAccounts = new Map(snapshot.accounts.map(account => [account.id, account]));
+      const freshAccounts = new Map(fresh.accounts.map(account => [account.id, account]));
+
       for (const account of fresh.accounts) {
-        const oldAccount = snapshot.accounts.find(a => a.id === account.id);
-        if (oldAccount && oldAccount.balance !== account.balance) {
+        const oldAccount = oldAccounts.get(account.id);
+        if (!oldAccount) {
+          discrepancies.push(`Account ${account.currency} (${account.accountType}) was added.`);
+        } else if (
+          oldAccount.balance !== account.balance ||
+          oldAccount.ledgerLockedBalance !== account.ledgerLockedBalance
+        ) {
           discrepancies.push(
-            `Account ${account.currency}(${account.accountType}): balance changed from ${oldAccount.balance} to ${account.balance}`
+            `Account ${account.currency} (${account.accountType}) balance changed from ${oldAccount.balance} to ${account.balance}.`
           );
         }
       }
+      for (const account of snapshot.accounts) {
+        if (!freshAccounts.has(account.id)) {
+          discrepancies.push(`Account ${account.currency} (${account.accountType}) was removed.`);
+        }
+      }
       if (fresh.unreadNotifications !== snapshot.unreadNotifications) {
-        discrepancies.push(
-          `Notifications: ${snapshot.unreadNotifications} → ${fresh.unreadNotifications}`
-        );
+        discrepancies.push(`Unread notifications changed from ${snapshot.unreadNotifications} to ${fresh.unreadNotifications}.`);
       }
       if (fresh.recentTransactions.length !== snapshot.recentTransactions.length) {
-        discrepancies.push(
-          `Transactions: ${snapshot.recentTransactions.length} → ${fresh.recentTransactions.length}`
-        );
+        discrepancies.push(`Recent transaction count changed from ${snapshot.recentTransactions.length} to ${fresh.recentTransactions.length}.`);
       }
     }
 

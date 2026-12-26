@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import jwt from 'jsonwebtoken';
-import { getPrisma, syncDbToBlob, resetPrisma, unsnapshotBeforeWrite, withUnsnapshotNull } from '@/lib/prisma';
+import { getPrisma, withDatabaseRetryIfNull } from '@/lib/prisma';
 import { formatExactAmount } from '@/lib/format';
 import { getJwtSecret } from '@/lib/auth';
 
@@ -20,9 +20,6 @@ export async function PATCH(req: NextRequest) {
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
-    // Download freshest Blob BEFORE the write so we operate on merged data
-    await unsnapshotBeforeWrite();
-
     const prisma = await getPrisma();
     const { transactionId, status, failureReason } = await req.json();
 
@@ -35,8 +32,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid status' }, { status: 400 });
     }
 
-    // Use unsnapshot to handle cold-start DB restore races
-    const tx = await withUnsnapshotNull('Admin Transaction Status', async () => {
+    const tx = await withDatabaseRetryIfNull('Admin Transaction Status', async () => {
       const p = await getPrisma();
       return p.transaction.findUnique({ where: { id: transactionId }, include: { sourceAccount: true } });
     });
@@ -105,14 +101,6 @@ export async function PATCH(req: NextRequest) {
       where: { id: transactionId },
       data: { status, failureReason: failureReason || null },
     });
-
-    // Persist DB to Blob so status changes survive cold starts
-    try {
-      await syncDbToBlob();
-      await resetPrisma();
-    } catch (syncErr) {
-      console.error('[Admin Transaction Status] Blob sync failed (non-fatal):', syncErr);
-    }
 
     return NextResponse.json(updated);
   } catch (err) {

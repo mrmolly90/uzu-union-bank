@@ -1,32 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getPrisma, unsnapshotBeforeRead, withUnsnapshotForce } from '@/lib/prisma';
+import { withDatabaseRetry } from '@/lib/prisma';
 import { verifyAccessToken } from '@/lib/auth';
 import { takeUserSnapshot, verifySnapshot } from '@/lib/dbSnapshot';
+import { DbSnapshotSchema } from '@/types/snapshot';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * Retry a function up to `maxRetries` times with exponential backoff.
- * Used to handle cold-start DB restore races on serverless.
- */
-async function withRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    try {
-      return await fn();
-    } catch (err) {
-      if (attempt === maxRetries - 1) throw err;
-      console.error(`[Snapshot] Retry ${attempt + 1}/${maxRetries} failed:`, err instanceof Error ? err.message : String(err));
-      await new Promise(r => setTimeout(r, 500 * (attempt + 1)));
-    }
-  }
-  throw new Error('All retries exhausted');
-}
-
-/**
  * GET /api/snapshot
  * Returns a verified DB snapshot of the authenticated user's data.
- * This is the "unsnapshot" mechanism — it bypasses all cached state
- * and reads directly from the database for instant verification.
+ * Reads the authenticated user's current state directly from the database.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -40,18 +23,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid or expired token.' }, { status: 401 });
     }
 
-    // Proactive unsnapshot: download freshest Blob BEFORE reading
-    await unsnapshotBeforeRead();
-
-    const snapshot = await withUnsnapshotForce('Snapshot GET', async () => {
-      const prisma = await getPrisma();
-      const user = await prisma.user.findUnique({ where: { id: decoded.sub } });
-      if (!user) {
-        throw new Error('User not found in database');
-      }
-
-      // Take a fresh snapshot from the DB
-      return await takeUserSnapshot(decoded.sub, user.countryCode);
+    const snapshot = await withDatabaseRetry('Snapshot GET', async () => {
+      return takeUserSnapshot(decoded.sub);
     });
 
     return NextResponse.json({
@@ -85,12 +58,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid or expired token.' }, { status: 401 });
     }
 
-    const body = await req.json();
-    if (!body.snapshot) {
+    const body: unknown = await req.json();
+    const snapshotData = body && typeof body === 'object' && 'snapshot' in body
+      ? body.snapshot
+      : undefined;
+    const parsedSnapshot = DbSnapshotSchema.safeParse(snapshotData);
+    if (!parsedSnapshot.success) {
       return NextResponse.json({ error: 'Snapshot data required.' }, { status: 400 });
     }
 
-    const result = await verifySnapshot(body.snapshot);
+    if (parsedSnapshot.data.user.id !== decoded.sub) {
+      return NextResponse.json({ error: 'Snapshot does not belong to the authenticated user.' }, { status: 403 });
+    }
+
+    const result = await verifySnapshot(parsedSnapshot.data);
 
     return NextResponse.json({
       success: result.valid,

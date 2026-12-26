@@ -1,6 +1,4 @@
-/* Prisma client configuration: Vercel uses the shared remote Turso database;
-   local development can use a SQLite file. Vercel Blob file replication is
-   disabled because replacing whole database files can lose concurrent writes. */
+/* Vercel uses shared remote Turso storage; local development uses SQLite. */
 
 import { PrismaClient } from '@prisma/client';
 import path from 'path';
@@ -112,7 +110,7 @@ async function ensureLatestSchema(prisma: PrismaClient): Promise<void> {
         "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         "updatedAt" DATETIME NOT NULL
       )
-    `).catch(() => {});
+    `);
 
     await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "Admin" (
@@ -124,7 +122,7 @@ async function ensureLatestSchema(prisma: PrismaClient): Promise<void> {
         "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         "updatedAt" DATETIME NOT NULL
       )
-    `).catch(() => {});
+    `);
 
     await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "Account" (
@@ -140,7 +138,7 @@ async function ensureLatestSchema(prisma: PrismaClient): Promise<void> {
         "updatedAt" DATETIME NOT NULL,
         FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE
       )
-    `).catch(() => {});
+    `);
 
     await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "Transaction" (
@@ -166,7 +164,7 @@ async function ensureLatestSchema(prisma: PrismaClient): Promise<void> {
         FOREIGN KEY ("sourceAccountId") REFERENCES "Account" ("id"),
         FOREIGN KEY ("initiatedById") REFERENCES "User" ("id")
       )
-    `).catch(() => {});
+    `);
 
     await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "Notification" (
@@ -179,7 +177,7 @@ async function ensureLatestSchema(prisma: PrismaClient): Promise<void> {
         "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE
       )
-    `).catch(() => {});
+    `);
 
     await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "RefreshToken" (
@@ -190,7 +188,7 @@ async function ensureLatestSchema(prisma: PrismaClient): Promise<void> {
         "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE
       )
-    `).catch(() => {});
+    `);
 
     await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "AuditLog" (
@@ -203,7 +201,7 @@ async function ensureLatestSchema(prisma: PrismaClient): Promise<void> {
         "timestamp" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE
       )
-    `).catch(() => {});
+    `);
 
     await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "ExchangeRate" (
@@ -216,7 +214,7 @@ async function ensureLatestSchema(prisma: PrismaClient): Promise<void> {
         "updatedAt" DATETIME NOT NULL,
         UNIQUE("base", "quote")
       )
-    `).catch(() => {});
+    `);
 
     await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "CryptoAddress" (
@@ -230,7 +228,7 @@ async function ensureLatestSchema(prisma: PrismaClient): Promise<void> {
         "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         "updatedAt" DATETIME NOT NULL
       )
-    `).catch(() => {});
+    `);
 
     await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "CryptoDeposit" (
@@ -245,45 +243,39 @@ async function ensureLatestSchema(prisma: PrismaClient): Promise<void> {
         "updatedAt" DATETIME NOT NULL,
         FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE
       )
-    `).catch(() => {});
+    `);
 
     // ─── INDEXES ───
     await prisma.$executeRawUnsafe(
       `CREATE INDEX IF NOT EXISTS "Account_userId_idx" ON "Account"("userId")`
-    ).catch(() => {});
+    );
     await prisma.$executeRawUnsafe(
       `CREATE INDEX IF NOT EXISTS "Transaction_initiatedById_idx" ON "Transaction"("initiatedById")`
-    ).catch(() => {});
+    );
     await prisma.$executeRawUnsafe(
       `CREATE INDEX IF NOT EXISTS "Transaction_sourceAccountId_idx" ON "Transaction"("sourceAccountId")`
-    ).catch(() => {});
+    );
     await prisma.$executeRawUnsafe(
       `CREATE INDEX IF NOT EXISTS "Notification_userId_idx" ON "Notification"("userId")`
-    ).catch(() => {});
+    );
     await prisma.$executeRawUnsafe(
       `CREATE INDEX IF NOT EXISTS "RefreshToken_userId_idx" ON "RefreshToken"("userId")`
-    ).catch(() => {});
+    );
     await prisma.$executeRawUnsafe(
       `CREATE INDEX IF NOT EXISTS "CryptoDeposit_userId_idx" ON "CryptoDeposit"("userId")`
-    ).catch(() => {});
+    );
 
     // Older local SQLite databases may not have this column.
-    await prisma.$executeRawUnsafe(
-      `ALTER TABLE "User" ADD COLUMN "transferPaused" INTEGER NOT NULL DEFAULT 0`
-    ).catch((e) => {
-      if (!String(e?.message || e).toLowerCase().includes('duplicate column') &&
-          !String(e?.message || e).toLowerCase().includes('already exists')) {
-        console.error('[Prisma] transferPaused ALTER failed (non-fatal):', e?.message || e);
-      }
-    });
+    const userColumns = await prisma.$queryRawUnsafe<Array<{ name: string }>>('PRAGMA table_info("User")');
+    if (!userColumns.some(column => column.name === 'transferPaused')) {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "User" ADD COLUMN "transferPaused" INTEGER NOT NULL DEFAULT 0`
+      );
+    }
   } catch (err) {
-    console.error('[Prisma] ensureLatestSchema non-fatal error:', err instanceof Error ? err.message : String(err));
+    console.error('[Prisma] Failed to ensure local SQLite schema:', err);
+    throw err;
   }
-}
-
-/** Retained for existing route call sites; Vercel Blob is no longer a DB store. */
-export async function syncDbToBlob(): Promise<void> {
-  return;
 }
 
 export async function checkDbHealth(): Promise<{
@@ -324,7 +316,7 @@ export async function getPrisma(): Promise<PrismaClient> {
   return client;
 }
 
-/** Reset Prisma client (only for seed/restore operations, not regular writes). */
+/** Reset the local SQLite client before retrying a query; Turso stays shared. */
 export async function resetPrisma(): Promise<void> {
   if (hasTursoDatabase()) return;
 
@@ -338,70 +330,37 @@ export async function resetPrisma(): Promise<void> {
   }
 }
 
-/** Compatibility no-op: Turso reads are already shared across instances. */
-export async function unsnapshotBeforeRead(): Promise<void> {
-  return;
-}
-
-/**
- * Compatibility no-op: writes go directly to the shared database.
- */
-export async function unsnapshotBeforeWrite(): Promise<void> {
-  return;
-}
-
 /** Retry a failed database query once; retained for existing route call sites. */
-export async function withUnsnapshot<T>(
+export async function withDatabaseRetry<T>(
   label: string,
   query: () => Promise<T>
 ): Promise<T> {
   try {
     return await query();
   } catch (err) {
-    // Query failed — unsnapshot and retry once
-    console.log(`[${label}] Unsnapshot retry after error:`, err instanceof Error ? err.message : String(err));
+    console.log(`[${label}] Database query failed; retrying once:`, err instanceof Error ? err.message : String(err));
     try {
       await resetPrisma();
     } catch (e) {
-      console.log(`[${label}] Unsnapshot failed:`, e instanceof Error ? e.message : String(e));
-    }
-    return await query();
-  }
-}
-
-/** Retry a failed database query once; retained for existing route call sites. */
-export async function withUnsnapshotForce<T>(
-  label: string,
-  query: () => Promise<T>
-): Promise<T> {
-  try {
-    return await query();
-  } catch (err) {
-    // Query failed — reset a local client and retry once.
-    console.log(`[${label}] Unsnapshot retry after error:`, err instanceof Error ? err.message : String(err));
-    try {
-      await resetPrisma();
-    } catch (e) {
-      console.log(`[${label}] Unsnapshot failed:`, e instanceof Error ? e.message : String(e));
+      console.log(`[${label}] Database client reset failed:`, e instanceof Error ? e.message : String(e));
     }
     return await query();
   }
 }
 
 /** Retained compatibility retry for route call sites that expect null handling. */
-export async function withUnsnapshotNull<T>(
+export async function withDatabaseRetryIfNull<T>(
   label: string,
   query: () => Promise<T | null>
 ): Promise<T | null> {
   const result = await query();
   if (result !== null && result !== undefined) return result;
 
-  // Retry null results once to preserve existing route behavior.
-  console.log(`[${label}] Null result — retrying query...`);
+  console.log(`[${label}] Database query returned no record; retrying once.`);
   try {
     await resetPrisma();
   } catch (e) {
-    console.log(`[${label}] Unsnapshot failed:`, e instanceof Error ? e.message : String(e));
+    console.log(`[${label}] Database client reset failed:`, e instanceof Error ? e.message : String(e));
   }
   return await query();
 }

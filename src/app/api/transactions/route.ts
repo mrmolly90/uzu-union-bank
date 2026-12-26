@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getPrisma, unsnapshotBeforeRead, withUnsnapshotForce } from '@/lib/prisma';
+import { getPrisma, withDatabaseRetry } from '@/lib/prisma';
 import { verifyAccessToken } from '@/lib/auth';
 
 export async function GET(req: NextRequest) {
@@ -14,9 +14,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid token.' }, { status: 401 });
     }
 
-    await unsnapshotBeforeRead();
-
-    const transactions = await withUnsnapshotForce('Transactions GET', async () => {
+    const transactions = await withDatabaseRetry('Transactions GET', async () => {
       const prisma = await getPrisma();
       return prisma.transaction.findMany({
         where: { initiatedById: decoded.sub },

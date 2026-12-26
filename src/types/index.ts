@@ -70,4 +70,4 @@ export interface AuthTokens {
 }
 
 /** Re-export DbSnapshot type for use across the app */
-export type { DbSnapshot } from '@/lib/dbSnapshot';
+export type { DbSnapshot } from './snapshot';

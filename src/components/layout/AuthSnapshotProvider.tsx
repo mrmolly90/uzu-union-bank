@@ -15,16 +15,19 @@ export function AuthSnapshotProvider({ children }: { children: React.ReactNode }
   const fetchSnapshot = useSnapshotStore(s => s.fetchSnapshot);
 
   useEffect(() => {
+    localStorage.removeItem('uzu-snapshot');
+  }, []);
+
+  useEffect(() => {
     if (!hydrated || !isAuthenticated) return;
 
     const { tokens } = useAuthStore.getState();
     if (!tokens?.accessToken) return;
 
     // Fetch a verified DB snapshot on every authenticated page visit
-    // This is the core "unsnapshot" mechanism — reads directly from DB
-    // to display user store info instantly.
+    // The dashboard uses this verified database state for account displays.
     fetchSnapshot(tokens.accessToken).catch(() => {
-      // Non-critical — snapshot is a verification layer, not a dependency
+      console.warn('[AuthSnapshotProvider] Snapshot refresh failed; the dashboard will show stale status.');
     });
   }, [hydrated, isAuthenticated, fetchSnapshot]);
 

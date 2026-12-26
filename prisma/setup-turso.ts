@@ -15,6 +15,15 @@ const requiredTables = [
   'User',
 ];
 
+const requiredIndexes = [
+  'CREATE INDEX IF NOT EXISTS "Account_userId_idx" ON "Account"("userId")',
+  'CREATE INDEX IF NOT EXISTS "Transaction_initiatedById_idx" ON "Transaction"("initiatedById")',
+  'CREATE INDEX IF NOT EXISTS "Transaction_sourceAccountId_idx" ON "Transaction"("sourceAccountId")',
+  'CREATE INDEX IF NOT EXISTS "Notification_userId_idx" ON "Notification"("userId")',
+  'CREATE INDEX IF NOT EXISTS "RefreshToken_userId_idx" ON "RefreshToken"("userId")',
+  'CREATE INDEX IF NOT EXISTS "CryptoDeposit_userId_idx" ON "CryptoDeposit"("userId")',
+];
+
 async function main() {
   const url = process.env.TURSO_DATABASE_URL?.trim();
   const authToken = process.env.TURSO_AUTH_TOKEN?.trim();
@@ -111,7 +120,11 @@ async function main() {
       console.log('Added the missing User.transferPaused column.');
     }
 
-    console.log('SQLite-compatible database schema is present.');
+    for (const indexSql of requiredIndexes) {
+      await client.execute(indexSql);
+    }
+
+    console.log('SQLite-compatible database schema is present; existing records were preserved.');
   } finally {
     await client.close();
   }

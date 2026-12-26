@@ -18,14 +18,18 @@ interface AuthState {
 
 export const useAuthStore = create<AuthState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       user: null,
       tokens: null,
       isAuthenticated: false,
       hydrated: false,
 
-      setAuth: (user, tokens) =>
-        set({ user, tokens, isAuthenticated: true }),
+      setAuth: (user, tokens) => {
+        if (get().user?.id !== user.id) {
+          useSnapshotStore.getState().clearSnapshot();
+        }
+        set({ user, tokens, isAuthenticated: true });
+      },
 
       clearAuth: () => {
         // Also clear the snapshot store so stale data doesn't persist across logins

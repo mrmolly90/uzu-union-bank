@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import jwt from 'jsonwebtoken';
-import { getPrisma, syncDbToBlob, resetPrisma, unsnapshotBeforeWrite, withUnsnapshotNull } from '@/lib/prisma';
+import { getPrisma, withDatabaseRetryIfNull } from '@/lib/prisma';
 import { getJwtSecret } from '@/lib/auth';
 
 function verifyAdmin(req: NextRequest) {
@@ -24,9 +24,6 @@ export async function PATCH(req: NextRequest) {
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
-    // Download freshest Blob BEFORE the write so we operate on merged data
-    await unsnapshotBeforeWrite();
-
     const prisma = await getPrisma();
     const { userId, transferPaused } = await req.json();
 
@@ -34,8 +31,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'userId and transferPaused required' }, { status: 400 });
     }
 
-    // Use unsnapshot to handle cold-start DB restore races
-    const user = await withUnsnapshotNull('Admin Pause Transfer', async () => {
+    const user = await withDatabaseRetryIfNull('Admin Pause Transfer', async () => {
       const p = await getPrisma();
       return p.user.findUnique({ where: { id: userId } });
     });
@@ -59,9 +55,6 @@ export async function PATCH(req: NextRequest) {
         type: 'INFO',
       },
     });
-
-    // Persist to Blob
-    try { await syncDbToBlob(); await resetPrisma(); } catch {}
 
     return NextResponse.json({
       success: true,

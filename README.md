@@ -83,8 +83,9 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 All Vercel environments require a remote Turso/libSQL database plus a
 separate strong `JWT_SECRET`. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`
 in Vercel's environment settings. The app refuses to use Vercel's ephemeral
-filesystem as a database. See [DEPLOYMENT.md](./DEPLOYMENT.md) for schema
-setup and safe migration of an existing SQLite/Blob snapshot.
+filesystem as a database and never automatically restores or uploads Blob
+database snapshots. See [DEPLOYMENT.md](./DEPLOYMENT.md) for schema setup and
+manual migration of an existing SQLite backup.
 
 ```bash
 vercel

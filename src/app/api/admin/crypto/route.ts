@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import jwt from 'jsonwebtoken';
-import { getPrisma, syncDbToBlob, resetPrisma, unsnapshotBeforeRead, unsnapshotBeforeWrite, withUnsnapshotForce, withUnsnapshotNull } from '@/lib/prisma';
+import { getPrisma, withDatabaseRetry, withDatabaseRetryIfNull } from '@/lib/prisma';
 import { getJwtSecret } from '@/lib/auth';
 
 function verifyAdmin(req: NextRequest) {
@@ -17,10 +17,7 @@ export async function GET(req: NextRequest) {
   const admin = verifyAdmin(req);
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  // Proactive unsnapshot: download freshest Blob BEFORE reading
-  await unsnapshotBeforeRead();
-
-  const addresses = await withUnsnapshotForce('Admin Crypto GET', async () => {
+  const addresses = await withDatabaseRetry('Admin Crypto GET', async () => {
     const prisma = await getPrisma();
     return prisma.cryptoAddress.findMany({
       orderBy: { symbol: 'asc' },
@@ -35,9 +32,6 @@ export async function POST(req: NextRequest) {
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
-    // Download freshest Blob BEFORE the write so we operate on merged data
-    await unsnapshotBeforeWrite();
-
     const prisma = await getPrisma();
     const { symbol, name, network, address, minDeposit } = await req.json();
 
@@ -64,13 +58,6 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    try {
-      await syncDbToBlob();
-      await resetPrisma();
-    } catch (syncErr) {
-      console.error('[Admin Crypto POST] Blob sync failed (non-fatal):', syncErr);
-    }
-
     return NextResponse.json(created, { status: 201 });
   } catch (err) {
     console.error('[Admin Crypto POST]', err);
@@ -90,8 +77,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'id required' }, { status: 400 });
     }
 
-    // Use unsnapshot to verify the crypto address exists
-    const existing = await withUnsnapshotNull('Admin Crypto PATCH', async () => {
+    const existing = await withDatabaseRetryIfNull('Admin Crypto PATCH', async () => {
       const p = await getPrisma();
       return p.cryptoAddress.findUnique({ where: { id } });
     });
@@ -110,9 +96,6 @@ export async function PATCH(req: NextRequest) {
       where: { id },
       data,
     });
-
-    await syncDbToBlob();
-    await resetPrisma();
 
     return NextResponse.json(updated);
   } catch (err) {

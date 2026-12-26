@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Shield, Users, Wallet, ArrowUpRight, ArrowDownLeft, Bell, LogOut, Search, X, Check, AlertTriangle, DollarSign, RefreshCw, Send, Clock, FileText, BarChart3, Activity, UserCheck, TrendingUp, Globe, Building2, Ban, ToggleLeft, ToggleRight, RotateCcw, Bitcoin, Copy, ExternalLink, Edit3, Plus, Trash2, Loader2 } from 'lucide-react';
 
@@ -53,6 +53,16 @@ interface AdminTransaction {
   sourceAccount: { accountNumber: string; accountType: string };
 }
 
+interface AdminSnapshotStats {
+  totalUsers: number;
+  balancesByCurrency: Record<string, number>;
+  checkingBalancesByCurrency: Record<string, number>;
+  savingsBalancesByCurrency: Record<string, number>;
+  pendingTransactions: number;
+  settledTransactions: number;
+  pendingCryptoClaims: number;
+}
+
 function formatCurrencyAmount(amount: number | string, currency: string): string {
   const numericAmount = Number(amount);
   if (!Number.isFinite(numericAmount)) return `— ${currency}`;
@@ -99,6 +109,7 @@ export default function AdminPanelPage() {
   const [statusLoading, setStatusLoading] = useState<string | null>(null);
   const [accountLoading, setAccountLoading] = useState<string | null>(null);
   const [txSearch, setTxSearch] = useState('');
+  const snapshotRequestId = useRef(0);
 
   // Crypto Control State — Extended with more assets
   const [cryptoAddresses, setCryptoAddresses] = useState<any[]>([]);
@@ -111,6 +122,9 @@ export default function AdminPanelPage() {
 
   // Snapshot verification timestamp
   const [snapshotTime, setSnapshotTime] = useState<string>('');
+  const [snapshotLoading, setSnapshotLoading] = useState(false);
+  const [snapshotError, setSnapshotError] = useState('');
+  const [snapshotStats, setSnapshotStats] = useState<AdminSnapshotStats | null>(null);
 
   // Crypto deposit requests are visible for review only. Chain verification is unavailable.
   const [cryptoDeposits, setCryptoDeposits] = useState<any[]>([]);
@@ -226,39 +240,56 @@ export default function AdminPanelPage() {
 
   const fetchAllData = async (t: string) => {
     // Keep existing data visible while fetching fresh snapshot (no wipe flash)
-    await Promise.all([
+    const [snapshotLoaded] = await Promise.all([
       fetchUsers(t),
       fetchTransactions(t),
       fetchCryptoAddresses(t),
       fetchCryptoDeposits(t),
     ]);
+    return snapshotLoaded;
   };
 
   const fetchUsers = async (t: string) => {
+    const requestId = ++snapshotRequestId.current;
+    setSnapshotLoading(true);
+    setSnapshotError('');
     try {
-      // Always fetch fresh from DB snapshot — never use cached/old memory.
-      // This ensures deleted users disappear and new users appear immediately.
       const res = await fetch('/api/admin/snapshot', { headers: { Authorization: `Bearer ${t}` } });
       if (res.status === 401 || res.status === 403) {
         logout();
-        return;
+        return false;
       }
       if (!res.ok) throw new Error(`Could not load account data (HTTP ${res.status}).`);
       const data = await res.json();
-      if (data.snapshot?.users) {
-        setUsers(data.snapshot.users);
-        if (data.snapshot.timestamp) setSnapshotTime(data.snapshot.timestamp);
-      } else if (data.users) {
-        setUsers(data.users);
-      } else {
+      const snapshot = data.snapshot;
+      if (
+        !Array.isArray(snapshot?.users) ||
+        typeof snapshot.timestamp !== 'string' ||
+        !snapshot.stats ||
+        !Number.isFinite(snapshot.stats.totalUsers) ||
+        !Number.isFinite(snapshot.stats.pendingTransactions) ||
+        !Number.isFinite(snapshot.stats.settledTransactions)
+      ) {
         throw new Error('The server returned an invalid account snapshot.');
       }
-      setDataError('');
+      if (requestId === snapshotRequestId.current) {
+        setUsers(snapshot.users);
+        setSnapshotStats(snapshot.stats);
+        setSnapshotTime(snapshot.timestamp);
+        setSnapshotError('');
+      }
+      return requestId === snapshotRequestId.current;
     } catch (err) {
       console.error('[Admin] fetchUsers error:', err);
-      setDataError('Account data could not be refreshed. Your current session is still active; try again shortly.');
+      if (requestId === snapshotRequestId.current) {
+        setSnapshotError('Account snapshot could not be refreshed. Previously loaded data is still shown.');
+      }
+      return false;
     } finally {
-      setLoading(false);
+      if (requestId === snapshotRequestId.current) {
+        setSnapshotLoading(false);
+        setLoading(false);
+      }
     }
   };
 
@@ -320,6 +351,8 @@ export default function AdminPanelPage() {
     if (!token) return;
     setOperationError('');
     setOperationSuccess('');
+    setSnapshotLoading(true);
+    setSnapshotError('');
     try {
       const res = await fetch('/api/admin/snapshot', {
         method: 'POST',
@@ -332,11 +365,17 @@ export default function AdminPanelPage() {
       }
       if (!res.ok || !data.snapshot) throw new Error(data.error || `Could not refresh data (HTTP ${res.status}).`);
       setSnapshotTime(data.snapshot.timestamp);
-      await fetchAllData(token);
+      if (!await fetchAllData(token)) {
+        throw new Error('Account snapshot could not be refreshed. Previously loaded data is still shown.');
+      }
       setOperationSuccess('Admin data refreshed.');
     } catch (err) {
       console.error('[Admin] snapshot refresh error:', err);
-      setOperationError(err instanceof Error ? err.message : 'Could not refresh admin data.');
+      const message = err instanceof Error ? err.message : 'Could not refresh admin data.';
+      setSnapshotError(message);
+      setOperationError(message);
+    } finally {
+      setSnapshotLoading(false);
     }
   };
 
@@ -540,9 +579,11 @@ export default function AdminPanelPage() {
   );
 
   const totalAccounts = users.reduce((sum, user) => sum + user.accounts.length, 0);
-  const totalUsers = users.length;
-  const pendingTx = transactions.filter(t => ['INITIATED', 'HASHED', 'MULTISIG_PENDING'].includes(t.status)).length;
-  const settledTx = transactions.filter(t => t.status === 'SETTLED').length;
+  const totalUsers = snapshotStats?.totalUsers ?? users.length;
+  const pendingTx = snapshotStats?.pendingTransactions
+    ?? transactions.filter(t => ['INITIATED', 'HASHED', 'MULTISIG_PENDING'].includes(t.status)).length;
+  const settledTx = snapshotStats?.settledTransactions
+    ?? transactions.filter(t => t.status === 'SETTLED').length;
 
   const getStatusColor = (status: string) => {
     const map: Record<string, string> = {
@@ -578,7 +619,15 @@ export default function AdminPanelPage() {
             </div>
           </div>
           <div className="flex items-center gap-3">
-            {snapshotTime && <span className="hidden sm:inline text-[10px] text-slate-400">Snapshot {new Date(snapshotTime).toLocaleTimeString()}</span>}
+            <span
+              className={`hidden sm:inline text-[10px] ${
+                snapshotError ? 'text-amber-300' : snapshotLoading ? 'text-blue-300' : snapshotTime ? 'text-emerald-300' : 'text-slate-400'
+              }`}
+              title={snapshotError || (snapshotTime ? `Last verified ${new Date(snapshotTime).toLocaleString()}` : 'No verified snapshot yet')}
+              aria-live="polite"
+            >
+              {snapshotError ? 'Snapshot delayed' : snapshotLoading ? 'Refreshing snapshot…' : snapshotTime ? `Snapshot ${new Date(snapshotTime).toLocaleTimeString()}` : 'Snapshot unavailable'}
+            </span>
             <button type="button" onClick={() => { if (token) fetchAllData(token); }} className="p-2 rounded-lg bg-slate-700 text-slate-400 hover:text-white transition-colors" aria-label="Refresh admin data">
               <RefreshCw size={16} />
             </button>
@@ -651,8 +700,12 @@ export default function AdminPanelPage() {
         {/* Data status */}
         <div className="flex items-center justify-between bg-slate-800/60 rounded-xl border border-slate-700/50 p-3">
           <div className="flex items-center gap-2 text-sm text-slate-300">
-            <div className={`w-2 h-2 rounded-full ${dataError ? 'bg-amber-400' : 'bg-slate-500'}`} />
-            <span>Admin data — <strong className="text-white">{totalUsers}</strong> users loaded</span>
+            <div className={`w-2 h-2 rounded-full ${
+              snapshotError ? 'bg-amber-400' : snapshotLoading ? 'bg-blue-400 animate-pulse' : snapshotTime ? 'bg-emerald-400' : 'bg-slate-500'
+            }`} />
+            <span>
+              {snapshotError ? snapshotError : snapshotLoading ? 'Refreshing admin snapshot…' : `Verified snapshot — ${totalUsers} users`}
+            </span>
           </div>
           <div className="flex items-center gap-2">
             <button type="button" onClick={handleSnapshotRefresh}
@@ -660,7 +713,7 @@ export default function AdminPanelPage() {
               <RefreshCw size={14} /> Refresh data
             </button>
           </div>
-          {snapshotTime && <span className="text-slate-400 text-[10px] ml-2 font-mono">Refreshed: {new Date(snapshotTime).toLocaleTimeString()}</span>}
+          {snapshotTime && <span className="text-slate-400 text-[10px] ml-2 font-mono">Last verified: {new Date(snapshotTime).toLocaleTimeString()}</span>}
         </div>
 
         {/* Tabs */}
@@ -720,6 +773,28 @@ export default function AdminPanelPage() {
                 ))}
                 {transactions.length === 0 && <p className="text-sm text-slate-500 text-center py-4">No transactions yet</p>}
               </div>
+            </div>
+            <div className="lg:col-span-2 bg-slate-800/80 rounded-xl border border-slate-700 p-5">
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Wallet size={16} className="text-amber-400" /> Snapshot balances by currency
+                </h3>
+                {snapshotTime && <span className="text-[10px] text-slate-500">Verified {new Date(snapshotTime).toLocaleTimeString()}</span>}
+              </div>
+              {Object.entries(snapshotStats?.balancesByCurrency ?? {}).length > 0 ? (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                  {Object.entries(snapshotStats?.balancesByCurrency ?? {})
+                    .sort(([currencyA], [currencyB]) => currencyA.localeCompare(currencyB))
+                    .map(([currency, balance]) => (
+                      <div key={currency} className="rounded-xl border border-slate-700 bg-slate-900/60 px-3 py-3">
+                        <p className="text-[10px] uppercase tracking-wide text-slate-500">{currency}</p>
+                        <p className="mt-1 text-sm font-semibold text-white">{formatCurrencyAmount(balance, currency)}</p>
+                      </div>
+                    ))}
+                </div>
+              ) : (
+                <p className="text-sm text-slate-500">No account balances in the current snapshot.</p>
+              )}
             </div>
           </div>
         )}

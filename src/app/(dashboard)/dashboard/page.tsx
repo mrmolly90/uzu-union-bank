@@ -8,6 +8,7 @@ import { Modal } from '@/components/ui/Modal';
 import { useAuthStore } from '@/store/auth';
 import { useRatesStore } from '@/store/rates';
 import { useSnapshotStore } from '@/store/snapshot';
+import { DbSnapshotSchema } from '@/types/snapshot';
 import { COUNTRIES, CURRENCY_SYMBOLS, getCountryName, getCurrencyByCountryCode, formatLocalAmount, getCountryLocale, isEuropeanCountry } from '@/lib/countries';
 import { formatIbanDisplay as ibanFull, formatIbanShort as ibanShort } from '@/lib/format';
 import type { AccountBalance, TransactionRecord } from '@/types';
@@ -72,6 +73,8 @@ export default function DashboardPage() {
   const { user, isAuthenticated, hydrated, clearAuth } = useAuthStore();
   const { rates, setRates } = useRatesStore();
   const snapshot = useSnapshotStore(s => s.snapshot);
+  const snapshotLoading = useSnapshotStore(s => s.loading);
+  const snapshotError = useSnapshotStore(s => s.error);
   const lastFetched = useSnapshotStore(s => s.lastFetched);
   const [mounted, setMounted] = useState(false);
 
@@ -147,6 +150,7 @@ export default function DashboardPage() {
       // Falls back to /api/accounts if snapshot is unavailable.
       const snapshotResult = await useSnapshotStore.getState().fetchSnapshot(tokens.accessToken)
         .catch(err => { console.warn('[Dashboard] Snapshot fetch (non-fatal):', err); return null; });
+      if (useAuthStore.getState().tokens?.accessToken !== tokens.accessToken) return;
 
       // Use snapshot accounts as primary source, fallback to API
       if (snapshotResult?.accounts) {
@@ -180,7 +184,7 @@ export default function DashboardPage() {
       if (notifRes.ok) { const data = await notifRes.json(); setNotifications(data); setUnreadCount(data.filter((n: any) => !n.read).length); }
     } catch (err) { console.error('Fetch error:', err); }
     finally { setLoading(false); }
-  }, [setRates]); // <-- intentionally excludes activeAccount to avoid infinite loop with setActiveAccount inside
+  }, [setRates, user?.countryCode]); // Intentionally excludes activeAccount to avoid a fetch loop.
 
   useEffect(() => {
     if (!mounted) return;
@@ -218,13 +222,8 @@ export default function DashboardPage() {
     if (!hydrated) return; // Wait for Zustand to hydrate from localStorage
     if (!isAuthenticated) { router.push('/login'); return; }
     fetchData();
-    // Auto-refresh snapshot every 30s so funding/debit reflects instantly
-    const interval = setInterval(() => {
-      const { tokens } = useAuthStore.getState();
-      if (tokens?.accessToken) {
-        useSnapshotStore.getState().fetchSnapshot(tokens.accessToken).catch(() => {});
-      }
-    }, 30000);
+    // Refresh the displayed account, transaction, and notification data together.
+    const interval = setInterval(() => { void fetchData(); }, 30000);
     return () => clearInterval(interval);
   }, [isAuthenticated, hydrated, router, fetchData]);
 
@@ -252,6 +251,8 @@ export default function DashboardPage() {
     .reduce((sum, account) => sum + Number(account.balance), 0);
   const totalChecking = primaryChecking ? Number(primaryChecking.balance) : 0;
   const totalSavings = primarySavings ? Number(primarySavings.balance) : 0;
+  const otherCurrencyBalances = Object.entries(snapshot?.summary.balancesByCurrency ?? {})
+    .filter(([currency]) => currency !== homeCurrency);
 
   // Show loading state until hydration + accounts are ready — prevents USD flash
   const ready = hydrated && !loading && accounts.length > 0;
@@ -473,11 +474,17 @@ export default function DashboardPage() {
       }
 
       const data = await res.json();
+      if (useAuthStore.getState().tokens?.accessToken !== tokens.accessToken) return;
 
       setDomesticSuccess(`Successfully transferred ${getCurrencySymbol(homeCurrency)}${parseFloat(domesticAmount).toLocaleString()} from ${domesticFrom === 'checking' ? 'Checking' : 'Savings'} to ${domesticFrom === 'checking' ? 'Savings' : 'Checking'}`);
       setDomesticAmount('');
-      // Use inline snapshot data from mutation response — updates balance in milliseconds
-      if (data.snapshot?.accounts) setAccounts(data.snapshot.accounts);
+      const parsedSnapshot = DbSnapshotSchema.safeParse(data.snapshot);
+      if (parsedSnapshot.success) {
+        useSnapshotStore.getState().setSnapshot(parsedSnapshot.data);
+        setAccounts(parsedSnapshot.data.accounts);
+      } else {
+        await fetchData();
+      }
     } catch (err: any) {
       console.error('Domestic transfer error:', err);
       alert(err.message || 'Transfer failed. Please try again.');
@@ -579,12 +586,26 @@ export default function DashboardPage() {
               <div className="flex items-center gap-3">
                 <h1 className="text-lg font-bold text-white">{activeSidebar}</h1>
                 {/* DB Snapshot Verification Badge — shows live DB state is current */}
-                {snapshot && (
-                  <div className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20" title={`DB verified at ${lastFetched ? new Date(lastFetched).toLocaleTimeString() : 'N/A'}`}>
-                    <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    <span className="text-[9px] text-emerald-300 font-mono">DB Synced</span>
-                  </div>
-                )}
+                <div
+                  className={`hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded-full border ${
+                    snapshotError
+                      ? 'bg-amber-500/10 border-amber-500/20 text-amber-300'
+                      : snapshotLoading
+                        ? 'bg-blue-500/10 border-blue-500/20 text-blue-300'
+                        : snapshot
+                          ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300'
+                          : 'bg-slate-500/10 border-slate-500/20 text-slate-300'
+                  }`}
+                  title={snapshotError || (lastFetched ? `Database snapshot verified at ${new Date(lastFetched).toLocaleString()}` : 'Waiting for a verified database snapshot')}
+                  aria-live="polite"
+                >
+                  <div className={`w-1.5 h-1.5 rounded-full ${
+                    snapshotError ? 'bg-amber-400' : snapshotLoading ? 'bg-blue-400 animate-pulse' : snapshot ? 'bg-emerald-400' : 'bg-slate-400'
+                  }`} />
+                  <span className="text-[9px] font-mono">
+                    {snapshotError ? 'Sync delayed' : snapshotLoading ? 'Refreshing' : snapshot ? 'DB synced' : 'Not synced'}
+                  </span>
+                </div>
               </div>
             </div>
             <div className="flex items-center gap-3">
@@ -690,6 +711,15 @@ export default function DashboardPage() {
                     <p className="text-[9px] text-gray-600 mt-0.5">
                       {getCountryFlag(user?.countryCode || 'US')} {getCountryName(user?.countryCode || 'US')} • {getCurrencySymbol(homeCurrency)}{homeCurrency} accounts only
                     </p>
+                    {otherCurrencyBalances.length > 0 && (
+                      <div className="mt-3 flex flex-wrap gap-2" aria-label="Other account balances from the latest snapshot">
+                        {otherCurrencyBalances.map(([currency, balance]) => (
+                          <span key={currency} className="rounded-lg border border-bybit-border bg-bybit-elevated/70 px-2 py-1 text-[10px] text-gray-300">
+                            {currency} <strong className="text-white">{showBalance ? formatAmount(balance, currency) : '••••••'}</strong>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

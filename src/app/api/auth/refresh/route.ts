@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import jwt from 'jsonwebtoken';
 import { refreshAccessToken, sanitizeUser } from '@/lib/auth';
-import { getPrisma, withUnsnapshotNull } from '@/lib/prisma';
+import { getPrisma, withDatabaseRetryIfNull } from '@/lib/prisma';
 
 export async function POST(req: NextRequest) {
   try {
@@ -21,9 +21,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Decode to get user — use unsnapshot for cold-start races
+    // Decode to get user, then retry if the initial database read returns no record.
     const decoded = jwt.decode(tokens.accessToken) as { sub: string; email: string };
-    const user = await withUnsnapshotNull('Refresh', async () => {
+    const user = await withDatabaseRetryIfNull('Refresh', async () => {
       const prisma = await getPrisma();
       return prisma.user.findUnique({ where: { id: decoded.sub } });
     });

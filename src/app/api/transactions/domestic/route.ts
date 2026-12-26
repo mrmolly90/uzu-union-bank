@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getPrisma, syncDbToBlob, resetPrisma, unsnapshotBeforeWrite, withUnsnapshotForce, withUnsnapshotNull } from '@/lib/prisma';
+import { getPrisma, withDatabaseRetry, withDatabaseRetryIfNull } from '@/lib/prisma';
 import { verifyAccessToken } from '@/lib/auth';
 import { generateTxHash } from '@/lib/utils';
 import { formatExactAmount } from '@/lib/format';
@@ -8,8 +8,7 @@ import { takeUserSnapshot } from '@/lib/dbSnapshot';
 
 export async function POST(req: NextRequest) {
   try {
-    // Auth check FIRST — before any DB call, so cold-start Blob download
-    // doesn't block the auth response and cause "invalid token" timeouts.
+    // Authenticate before making any database calls.
     const authHeader = req.headers.get('authorization');
     if (!authHeader?.startsWith('Bearer ')) {
       return NextResponse.json({ error: 'No token provided.' }, { status: 401 });
@@ -20,9 +19,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid token.' }, { status: 401 });
     }
 
-    // Download freshest Blob BEFORE the write so we operate on merged data
-    await unsnapshotBeforeWrite();
-
     const body = await req.json();
     const { sourceAccountId, destinationAccountId, amount } = body;
 
@@ -30,8 +26,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid transfer details.' }, { status: 400 });
     }
 
-    // Verify source account belongs to the user — with unsnapshot
-    const sourceAccount = await withUnsnapshotNull('Domestic Transfer', async () => {
+    // Verify source account belongs to the user.
+    const sourceAccount = await withDatabaseRetryIfNull('Domestic Transfer', async () => {
       const prisma = await getPrisma();
       return prisma.account.findFirst({
         where: { id: sourceAccountId, userId: decoded.sub },
@@ -116,14 +112,6 @@ export async function POST(req: NextRequest) {
         type: 'INFO',
       },
     });
-
-    // Persist DB to Blob
-    try {
-      await syncDbToBlob();
-      await resetPrisma();
-    } catch (syncErr) {
-      console.error('[Domestic Transfer POST] Blob sync failed (non-fatal):', syncErr);
-    }
 
     // Return snapshot data inline so user's dashboard updates instantly (milliseconds)
     try {

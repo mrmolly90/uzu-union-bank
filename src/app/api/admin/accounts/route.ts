@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import jwt from 'jsonwebtoken';
-import { getPrisma, syncDbToBlob, resetPrisma, unsnapshotBeforeWrite, withUnsnapshotNull } from '@/lib/prisma';
+import { getPrisma, withDatabaseRetryIfNull } from '@/lib/prisma';
 import { getJwtSecret } from '@/lib/auth';
 
 function verifyAdmin(req: NextRequest) {
@@ -19,9 +19,6 @@ export async function PATCH(req: NextRequest) {
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
-    // Download freshest Blob BEFORE the write so we operate on merged data
-    await unsnapshotBeforeWrite();
-
     const prisma = await getPrisma();
     const { accountId, isActive } = await req.json();
 
@@ -29,8 +26,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'accountId and isActive required' }, { status: 400 });
     }
 
-    // Use unsnapshot to handle cold-start DB restore races
-    const account = await withUnsnapshotNull('Admin Account Status', async () => {
+    const account = await withDatabaseRetryIfNull('Admin Account Status', async () => {
       const p = await getPrisma();
       return p.account.findUnique({ where: { id: accountId } });
     });
@@ -53,14 +49,6 @@ export async function PATCH(req: NextRequest) {
         type: 'INFO',
       },
     });
-
-    // Persist DB to Blob so account status changes survive cold starts
-    try {
-      await syncDbToBlob();
-      await resetPrisma();
-    } catch (syncErr) {
-      console.error('[Admin Account Status] Blob sync failed (non-fatal):', syncErr);
-    }
 
     return NextResponse.json(account);
   } catch (err) {

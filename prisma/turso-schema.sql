@@ -163,4 +163,10 @@ CREATE UNIQUE INDEX "RefreshToken_token_key" ON "RefreshToken"("token");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "ExchangeRate_base_quote_key" ON "ExchangeRate"("base", "quote");
+CREATE INDEX "Account_userId_idx" ON "Account"("userId");
+CREATE INDEX "Transaction_initiatedById_idx" ON "Transaction"("initiatedById");
+CREATE INDEX "Transaction_sourceAccountId_idx" ON "Transaction"("sourceAccountId");
+CREATE INDEX "Notification_userId_idx" ON "Notification"("userId");
+CREATE INDEX "RefreshToken_userId_idx" ON "RefreshToken"("userId");
+CREATE INDEX "CryptoDeposit_userId_idx" ON "CryptoDeposit"("userId");
 

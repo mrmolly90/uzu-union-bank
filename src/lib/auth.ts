@@ -3,12 +3,15 @@ import bcrypt from 'bcryptjs';
 import { getPrisma } from '@/lib/prisma';
 import type { AuthTokens, UserProfile } from '@/types';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'uzu-production-secret-change-me';
 const JWT_EXPIRES_IN = '15m';
 const REFRESH_EXPIRES_IN = '7d';
 
 export function getJwtSecret(): string {
-  return JWT_SECRET;
+  const secret = process.env.JWT_SECRET?.trim();
+  if (!secret) {
+    throw new Error('JWT_SECRET must be configured.');
+  }
+  return secret;
 }
 
 export async function hashPassword(password: string): Promise<string> {
@@ -26,7 +29,7 @@ export function generateAccessToken(user: {
   id: string;
   email: string;
 }): string {
-  return jwt.sign({ sub: user.id, email: user.email }, JWT_SECRET, {
+  return jwt.sign({ sub: user.id, email: user.email }, getJwtSecret(), {
     expiresIn: JWT_EXPIRES_IN,
   });
 }
@@ -39,8 +42,9 @@ export function generateRefreshToken(): string {
 export function verifyAccessToken(
   token: string
 ): { sub: string; email: string } | null {
+  const secret = getJwtSecret();
   try {
-    return jwt.verify(token, JWT_SECRET) as { sub: string; email: string };
+    return jwt.verify(token, secret) as { sub: string; email: string };
   } catch {
     return null;
   }

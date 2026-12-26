@@ -1,0 +1,8 @@
+.env*
+**/*.db
+**/*.db-journal
+prisma/prisma/**
+.git
+.vercel
+node_modules
+.next

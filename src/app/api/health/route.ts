@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import jwt from 'jsonwebtoken';
-import { getPrisma, checkDbHealth, unsnapshotBeforeRead } from '@/lib/prisma';
+import { getPrisma, checkDbHealth } from '@/lib/prisma';
 import { getJwtSecret } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
@@ -18,8 +18,6 @@ function isAdminRequest(req: Request): boolean {
 }
 
 export async function GET() {
-  await unsnapshotBeforeRead();
-
   let dbError: string | undefined;
 
   try {
@@ -39,7 +37,7 @@ export async function GET() {
       connected: !dbError,
       error: dbError,
     },
-  });
+  }, { status: dbError ? 503 : 200 });
 }
 
 export async function POST(req: Request) {

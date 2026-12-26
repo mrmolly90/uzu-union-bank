@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getPrisma, unsnapshotBeforeWrite } from '@/lib/prisma';
+import { getPrisma } from '@/lib/prisma';
 import { hashPassword, createAuthTokens, sanitizeUser } from '@/lib/auth';
 import { registerSchema } from '@/lib/validations';
 import { buildOpeningAccounts } from '@/lib/accounts';
@@ -18,8 +18,6 @@ function isUniqueViolation(err: unknown): boolean {
 export async function POST(req: NextRequest) {
   try {
     // The unique email constraint remains authoritative across all instances.
-    await unsnapshotBeforeWrite();
-
     const prisma = await getPrisma();
     const body = await req.json().catch(() => null);
     if (!body) {

@@ -28,15 +28,15 @@
 | `NEXT_PUBLIC_APP_URL` | `https://uzu-union-bank.vercel.app` | No |
 | `NEXT_PUBLIC_WS_URL` | `https://uzu-union-bank.vercel.app` | No |
 
-6. Initialize each empty Turso database with `npm run db:setup:turso`, then deploy. The Vercel build runs `prisma generate`, validates/initializes the remote schema with the configured Turso credentials, and then runs `next build`.
+6. Initialize each empty Turso database from a secure terminal with `npm run db:setup:turso`, then deploy. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in that terminal without committing them. The Vercel build only generates Prisma Client and builds Next.js; it does not connect to or modify a database. Give Preview its own database and credentials rather than reusing Production data. After deployment, verify `/api/health` reports `connected: true` before directing users to the app.
 
 ### Database Setup
 
 **Vercel requires remote Turso/libSQL.** The application uses Prisma's SQLite-compatible schema and libSQL adapter; a PostgreSQL `DATABASE_URL` is not used by the production client.
 
-Do not use Vercel's ephemeral filesystem or Vercel Blob as a database. Blob snapshots copy and replace a whole database file, which is not safe for concurrent serverless writes. The application now fails closed on Vercel if `TURSO_DATABASE_URL` is missing or points to a local file.
+Do not use Vercel's ephemeral filesystem or Vercel Blob as a database. Replacing whole database-file snapshots is unsafe for concurrent serverless writes. The app reads and writes directly to the configured Turso database; it does not automatically restore from or upload database snapshots to Blob. The schema setup step creates tables for an empty database and makes only additive schema updates to an existing one; it does not import, replace, or clear existing records. The application fails closed on Vercel if `TURSO_DATABASE_URL` is missing or points to a local file.
 
-#### Migrating existing SQLite/Blob data
+#### Manually migrating an existing SQLite backup
 
 The migration script refuses to run if the source snapshot is invalid/empty or if any destination table already has records. It copies all application tables and verifies the row counts after import.
 
@@ -108,7 +108,9 @@ vercel --prod
 ```
 
 Initialize the remote schema with `npm run db:setup:turso` before deploying;
-do not run the local SQLite `db:push` script against production.
+do not run the local SQLite `db:push` script against production. Vercel builds
+do not run schema setup, so a failed database connection cannot modify the
+production schema or masquerade as a successful deployment.
 
 ### Docker
 ```dockerfile

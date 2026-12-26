@@ -116,8 +116,7 @@ function LoginForm() {
       const result = await response.json();
       useAuthStore.getState().setAuth(result.user, result.tokens);
 
-      // Immediately take a fresh DB snapshot to display verified user store info
-      // the moment the user logs in — the "unsnapshot" verification mechanism.
+      // Fetch current account state before showing the authenticated dashboard.
       try {
         await useSnapshotStore.getState().fetchSnapshot(result.tokens.accessToken);
       } catch (snapshotErr) {

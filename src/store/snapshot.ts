@@ -6,8 +6,10 @@
    ========================================================================== */
 
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
-import type { DbSnapshot } from '@/lib/dbSnapshot';
+import { DbSnapshotSchema, type DbSnapshot } from '@/types/snapshot';
+
+let latestRequestId = 0;
+const inFlightRequests = new Map<string, Promise<DbSnapshot>>();
 
 interface SnapshotState {
   /** The current verified DB snapshot */
@@ -28,15 +30,19 @@ interface SnapshotState {
 }
 
 export const useSnapshotStore = create<SnapshotState>()(
-  persist(
-    (set) => ({
-      snapshot: null,
-      loading: false,
-      error: null,
-      lastFetched: null,
+  (set) => ({
+    snapshot: null,
+    loading: false,
+    error: null,
+    lastFetched: null,
 
-      fetchSnapshot: async (accessToken: string) => {
-        set({ loading: true, error: null });
+    fetchSnapshot: async (accessToken: string) => {
+      const existingRequest = inFlightRequests.get(accessToken);
+      if (existingRequest) return existingRequest;
+
+      const requestId = ++latestRequestId;
+      set({ loading: true, error: null });
+      const request = Promise.resolve().then(async () => {
         try {
           const res = await fetch('/api/snapshot', {
             headers: { Authorization: `Bearer ${accessToken}` },
@@ -45,36 +51,48 @@ export const useSnapshotStore = create<SnapshotState>()(
             const errData = await res.json().catch(() => ({ error: 'Failed to fetch snapshot' }));
             throw new Error(errData.error || 'Failed to fetch snapshot');
           }
-          const data = await res.json();
-          const snapshot = data.snapshot as DbSnapshot;
-          set({
-            snapshot,
-            loading: false,
-            error: null,
-            lastFetched: snapshot.timestamp,
-          });
+          const data: unknown = await res.json();
+          const snapshotData = data && typeof data === 'object' && 'snapshot' in data
+            ? data.snapshot
+            : undefined;
+          const result = DbSnapshotSchema.safeParse(snapshotData);
+          if (!result.success) {
+            throw new Error('The server returned an invalid account snapshot.');
+          }
+          const snapshot = result.data;
+          if (requestId === latestRequestId) {
+            set({
+              snapshot,
+              loading: false,
+              error: null,
+              lastFetched: snapshot.timestamp,
+            });
+          }
           return snapshot;
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Failed to fetch snapshot';
-          set({ loading: false, error: msg });
+          if (requestId === latestRequestId) set({ loading: false, error: msg });
           throw err;
+        } finally {
+          if (inFlightRequests.get(accessToken) === request) {
+            inFlightRequests.delete(accessToken);
+          }
         }
-      },
+      });
+      inFlightRequests.set(accessToken, request);
+      return request;
+    },
 
-      clearSnapshot: () => {
-        set({ snapshot: null, loading: false, error: null, lastFetched: null });
-      },
+    clearSnapshot: () => {
+      latestRequestId++;
+      inFlightRequests.clear();
+      set({ snapshot: null, loading: false, error: null, lastFetched: null });
+    },
 
-      setSnapshot: (snapshot: DbSnapshot) => {
-        set({ snapshot, lastFetched: snapshot.timestamp, error: null });
-      },
-    }),
-    {
-      name: 'uzu-snapshot',
-      partialize: (state) => ({
-        snapshot: state.snapshot,
-        lastFetched: state.lastFetched,
-      }),
-    }
-  )
+    setSnapshot: (snapshot: DbSnapshot) => {
+      latestRequestId++;
+      inFlightRequests.clear();
+      set({ snapshot, loading: false, lastFetched: snapshot.timestamp, error: null });
+    },
+  })
 );

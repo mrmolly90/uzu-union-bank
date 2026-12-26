@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getPrisma, unsnapshotBeforeRead, withUnsnapshotNull } from '@/lib/prisma';
+import { getPrisma, withDatabaseRetryIfNull } from '@/lib/prisma';
 import { verifyPassword, getJwtSecret } from '@/lib/auth';
 import jwt from 'jsonwebtoken';
 
@@ -30,14 +30,9 @@ export async function POST(req: NextRequest) {
 
     const normalizedEmail = email.trim().toLowerCase();
 
-    // Proactive unsnapshot: download freshest Blob BEFORE checking user
-    await unsnapshotBeforeRead();
-
-    // Use retry + unsnapshot to handle cold-start DB restore races.
-    // When user is not found, withUnsnapshotNull forces a fresh Blob
-    // download and retries before returning null.
+    // Retry the database lookup if the first attempt fails or returns no record.
     const result = await withRetry(async () => {
-      const user = await withUnsnapshotNull('Login', async () => {
+      const user = await withDatabaseRetryIfNull('Login', async () => {
         const prisma = await getPrisma();
         return prisma.user.findUnique({ where: { email: normalizedEmail } });
       });
