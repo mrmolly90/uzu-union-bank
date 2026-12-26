@@ -59,13 +59,19 @@ async function main(): Promise<void> {
       );
     }
 
+    const sourceTables = await source.$queryRawUnsafe<Array<{ name: string }>>(
+      "SELECT name FROM sqlite_master WHERE type = 'table'"
+    );
+    const cryptoDeposits = sourceTables.some((table) => table.name === 'CryptoDeposit')
+      ? await source.cryptoDeposit.findMany({ orderBy: { id: 'asc' } })
+      : [];
+
     const [
       users,
       admins,
       accounts,
       notifications,
       cryptoAddresses,
-      cryptoDeposits,
       transactions,
       auditLogs,
       refreshTokens,
@@ -76,7 +82,6 @@ async function main(): Promise<void> {
       source.account.findMany({ orderBy: { id: 'asc' } }),
       source.notification.findMany({ orderBy: { id: 'asc' } }),
       source.cryptoAddress.findMany({ orderBy: { id: 'asc' } }),
-      source.cryptoDeposit.findMany({ orderBy: { id: 'asc' } }),
       source.transaction.findMany({ orderBy: { id: 'asc' } }),
       source.auditLog.findMany({ orderBy: { id: 'asc' } }),
       source.refreshToken.findMany({ orderBy: { id: 'asc' } }),

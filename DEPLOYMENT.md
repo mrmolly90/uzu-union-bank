@@ -38,7 +38,7 @@ Do not use Vercel's ephemeral filesystem or Vercel Blob as a database. Replacing
 
 #### Manually migrating an existing SQLite backup
 
-The migration script refuses to run if the source snapshot is invalid/empty or if any destination table already has records. It copies all application tables and verifies the row counts after import.
+The migration script refuses to run if the source snapshot is invalid/empty or if any destination table already has records. It copies all application tables and verifies the row counts after import. For older SQLite snapshots that predate the `CryptoDeposit` table, it imports that table as empty.
 
 1. Pause application writes and take a recoverable backup of the latest SQLite database snapshot. Store it outside the repository.
 2. Create an empty Turso database and initialize its schema:
