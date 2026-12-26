@@ -48,7 +48,7 @@ async function createPrismaClient(): Promise<PrismaClient> {
     }
 
     const [{ createClient }, { PrismaLibSQL }] = await Promise.all([
-      import('@libsql/client'),
+      import('@libsql/client/http'),
       import('@prisma/adapter-libsql'),
     ]);
     const client = createClient({

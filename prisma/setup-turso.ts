@@ -1,4 +1,4 @@
-import { createClient } from '@libsql/client';
+import { createClient } from '@libsql/client/http';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 

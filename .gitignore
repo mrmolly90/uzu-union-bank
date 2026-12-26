@@ -10,6 +10,7 @@
 .env
 .env.*
 !.env.example
+!.env.turso.example
 !server/.env.example
 *.pem
 *.key

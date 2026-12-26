@@ -28,7 +28,20 @@
 | `NEXT_PUBLIC_APP_URL` | `https://uzu-union-bank.vercel.app` | No |
 | `NEXT_PUBLIC_WS_URL` | `https://uzu-union-bank.vercel.app` | No |
 
-6. Initialize each empty Turso database from a secure terminal with `npm run db:setup:turso`, then deploy. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in that terminal without committing them. The Vercel build only generates Prisma Client and builds Next.js; it does not connect to or modify a database. Give Preview its own database and credentials rather than reusing Production data. After deployment, verify `/api/health` reports `connected: true` before directing users to the app.
+6. Configure each Vercel environment with its own Turso database credentials and JWT secret. Initialize each empty Turso database with `npm run db:setup:turso` from a secure local terminal, then deploy. The Vercel build only generates Prisma Client and builds Next.js; it does not connect to or modify a database. Give Preview its own database and credentials rather than reusing Production data. After deployment, verify `/api/health` reports `connected: true` before directing users to the app.
+
+### Local Turso environment
+
+The repository root `.env` may contain a Firebase service-account JSON file; it is not database configuration and must not be overwritten or committed. Local Turso settings belong in `.env.turso`:
+
+```powershell
+Copy-Item .env.turso.example .env.turso
+# Edit .env.turso locally with the Turso URL, auth token, and a strong JWT secret.
+npm run db:setup:turso
+npm run dev
+```
+
+`.env.turso` is Git-ignored. The development, Turso connection check, schema setup, and SQLite migration commands load it explicitly. Run `npm run db:check:turso` to verify connectivity with a read-only `SELECT 1` before schema setup. Keep distinct Turso credentials for Preview and Production; do not point local tools at Production unless the operation is explicitly intended.
 
 ### Database Setup
 
@@ -41,15 +54,13 @@ Do not use Vercel's ephemeral filesystem or Vercel Blob as a database. Replacing
 The migration script refuses to run if the source snapshot is invalid/empty or if any destination table already has records. It copies all application tables and verifies the row counts after import. For older SQLite snapshots that predate the `CryptoDeposit` table, it imports that table as empty.
 
 1. Pause application writes and take a recoverable backup of the latest SQLite database snapshot. Store it outside the repository.
-2. Create an empty Turso database and initialize its schema:
+2. Put the destination Turso URL and token in `.env.turso`, then initialize the empty database schema:
    ```powershell
-   $env:TURSO_DATABASE_URL = "libsql://your-database.turso.io"
-   $env:TURSO_AUTH_TOKEN = "your-token"
    npm run db:setup:turso
    ```
 3. Point `SOURCE_DATABASE_URL` at the backed-up SQLite file and run the migration with the same Turso variables:
    ```powershell
-   $env:SOURCE_DATABASE_URL = "file:C:/secure-backup/uzu_bank.db"
+   # Set SOURCE_DATABASE_URL in .env.turso to file:C:/secure-backup/uzu_bank.db
    npm run db:migrate:turso
    ```
 4. Confirm the migration's row-count verification succeeds, configure the same Turso URL/token in the Vercel environment, then deploy and verify `/api/health` reports `provider: "turso"` and `connected: true`.
@@ -67,12 +78,15 @@ vercel --prod
 
 ## Database Setup
 
-Local development uses SQLite. Vercel requires a remote Turso/libSQL database;
-PostgreSQL URLs are not compatible with the current Prisma schema/adapter.
+The default local development command (`npm run dev`) loads remote Turso settings
+from `.env.turso`. To use local SQLite instead, configure `DATABASE_URL` in a
+local ignored env file and run `npm run dev:local`. Vercel requires a remote
+Turso/libSQL database; PostgreSQL URLs are not compatible with the current
+Prisma schema/adapter.
 
 ## Environment Variables
 
-Copy `.env.example` to `.env` and fill in:
+For local SQLite development, copy `.env.example` to a suitable local env file. For local Turso development, use `.env.turso.example` as described above. Do not replace a Firebase service-account JSON file stored at `.env`.
 
 | Variable | Description | Required |
 |----------|-------------|----------|
