@@ -93,3 +93,42 @@
     border-radius: 10px;
   }
 }
+
+@media print {
+  @page {
+    margin: 16mm;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .wire-receipt-print,
+  .wire-receipt-print * {
+    visibility: visible !important;
+  }
+
+  .wire-receipt-print {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+    box-shadow: none !important;
+    color: #0f172a !important;
+    print-color-adjust: exact;
+  }
+
+  .wire-receipt-print * {
+    color: #0f172a !important;
+    box-shadow: none !important;
+  }
+}

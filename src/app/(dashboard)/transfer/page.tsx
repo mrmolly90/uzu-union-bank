@@ -3,7 +3,7 @@
 import type { FormEvent } from 'react';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, CheckCircle2, Loader2, Plus, Trash2 } from 'lucide-react';
+import { CheckCircle2, Globe2, Loader2, Plus, Printer, Trash2 } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { COUNTRIES } from '@/lib/countries';
 import { useAuthStore } from '@/store/auth';
@@ -240,7 +240,7 @@ export default function TransferPage() {
         <Card className="p-6 sm:p-8">
           <div className="mb-6 flex items-start gap-4">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-amber-500/10">
-              <AlertCircle size={25} className="text-amber-400" />
+              <Globe2 size={25} className="text-bybit-yellow" />
             </div>
             <div>
               <h1 className="text-2xl font-bold">International wire request</h1>
@@ -264,11 +264,6 @@ export default function TransferPage() {
               );
             })}
           </ol>
-
-          <div className="mb-6 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
-            This is a request-only flow. It does not send a wire, debit or reserve funds, or confirm bank settlement.
-            Any receipt below is proof of request submission only—not proof of payment.
-          </div>
 
           {error && <p role="alert" className="mb-4 rounded-lg bg-red-500/10 p-3 text-sm text-red-300">{error}</p>}
           {notice && <p role="status" className="mb-4 rounded-lg bg-blue-500/10 p-3 text-sm text-blue-200">{notice}</p>}
@@ -526,15 +521,15 @@ export default function TransferPage() {
                 );
               })}
 
-              <label className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm text-amber-100">
+              <label className="flex items-start gap-3 rounded-xl border border-white/10 bg-white/5 p-4 text-sm text-gray-300">
                 <input
                   required
                   type="checkbox"
                   checked={acknowledged}
                   onChange={event => setAcknowledged(event.target.checked)}
-                  className="mt-1 accent-amber-400"
+                  className="mt-1 accent-bybit-yellow"
                 />
-                <span>I understand this only submits a request for review. No money will be sent, debited, or reserved.</span>
+                <span>I confirm these details and authorize submitting this wire request for review.</span>
               </label>
 
               <div className="flex flex-col gap-3 sm:flex-row">
@@ -557,56 +552,84 @@ export default function TransferPage() {
             </form>
           ) : (
             <section aria-labelledby="wire-receipt-title" className="space-y-5">
-              <div className="text-center">
-                <CheckCircle2 size={42} className="mx-auto mb-3 text-emerald-400" />
-                <h2 id="wire-receipt-title" className="text-xl font-bold">Request receipt</h2>
-                <p className="mt-1 text-sm text-gray-400">Your request was recorded for review.</p>
-              </div>
-              <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-center text-sm font-semibold text-red-200">
-                NOT EXECUTED — this is not proof of payment or bank settlement. No funds were debited or reserved.
-              </div>
-              {receiptRequests.map((request, index) => {
-                const sourceAccount = accounts.find(account => account.id === request.draft.sourceAccountId);
-                const rate = getRate(rates, sourceAccount?.currency || '', request.draft.destinationCurrency);
-                const destinationEstimate = rate
-                  ? Number(request.draft.sourceAmount) * rate
-                  : Number.NaN;
-                return (
-                  <div key={request.id} className="space-y-3 rounded-xl border border-white/10 p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <p className="text-xs uppercase tracking-wide text-gray-500">Request reference</p>
-                        <p className="break-all font-mono text-sm text-white">UZU-WR-{request.id}</p>
-                      </div>
-                      <span className="rounded-full bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-300">
-                        {request.status.replace('_', ' ')}
-                      </span>
+              <div className="wire-receipt-print rounded-2xl border border-slate-200 bg-white p-6 text-slate-900 shadow-xl">
+                <header className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-5">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-900 text-sm font-bold text-white">UZU</div>
+                    <div>
+                      <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-500">UZU DIGITAL UNION</p>
+                      <h2 id="wire-receipt-title" className="mt-1 text-lg font-bold text-slate-900">International wire request</h2>
                     </div>
-                    <div className="grid gap-2 text-sm sm:grid-cols-2">
-                      <p><span className="text-gray-500">From account:</span> {sourceAccount?.accountType} •••• {sourceAccount?.accountNumber.slice(-4)}</p>
-                      <p><span className="text-gray-500">Recipient:</span> {request.draft.beneficiaryName}</p>
-                      <p><span className="text-gray-500">Country:</span> {countryName(request.draft.beneficiaryCountry)}</p>
-                      <p className="sm:col-span-2"><span className="text-gray-500">Recipient address:</span> {request.draft.beneficiaryAddress}</p>
-                      <p><span className="text-gray-500">Bank:</span> {request.draft.destinationBankName}</p>
-                      <p><span className="text-gray-500">Bank country:</span> {countryName(request.draft.destinationBankCountry)}</p>
-                      <p className="sm:col-span-2"><span className="text-gray-500">Bank address:</span> {request.draft.destinationBankAddress}</p>
-                      <p><span className="text-gray-500">SWIFT/BIC:</span> {request.draft.destinationBankSwift}</p>
-                      <p className="break-all"><span className="text-gray-500">Account:</span> {request.draft.destinationIban}</p>
-                      <p><span className="text-gray-500">Requested amount:</span> {formatMoney(Number(request.draft.sourceAmount), sourceAccount?.currency || request.draft.destinationCurrency)}</p>
-                      <p><span className="text-gray-500">Payout estimate:</span> {Number.isFinite(destinationEstimate)
-                        ? formatMoney(destinationEstimate, request.draft.destinationCurrency)
-                        : 'Unavailable'}</p>
-                      <p className="sm:col-span-2"><span className="text-gray-500">Submitted:</span> {new Date(request.createdAt).toLocaleString()}</p>
-                      {request.draft.paymentPurpose && <p className="sm:col-span-2"><span className="text-gray-500">Purpose:</span> {request.draft.paymentPurpose}</p>}
-                    </div>
-                    {index < receiptRequests.length - 1 && <hr className="border-white/10" />}
                   </div>
-                );
-              })}
-              <p className="text-xs text-gray-500">
-                Any exchange-rate amount is indicative only. A real transfer requires a supported provider and confirmation.
-              </p>
-              <div className="flex flex-col gap-3 sm:flex-row">
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-right">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Status</p>
+                    <p className="text-sm font-bold text-amber-800">Pending review</p>
+                  </div>
+                </header>
+
+                <div className="space-y-5 pt-5">
+                  {receiptRequests.map((request, index) => {
+                    const sourceAccount = accounts.find(account => account.id === request.draft.sourceAccountId);
+                    const rate = getRate(rates, sourceAccount?.currency || '', request.draft.destinationCurrency);
+                    const destinationEstimate = rate
+                      ? Number(request.draft.sourceAmount) * rate
+                      : Number.NaN;
+                    return (
+                      <article key={request.id} className="space-y-4 print:break-inside-avoid">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Request reference</p>
+                            <p className="break-all font-mono text-sm font-semibold text-slate-900">UZU-WR-{request.id}</p>
+                          </div>
+                          <p className="text-xs text-slate-500">{new Date(request.createdAt).toLocaleString()}</p>
+                        </div>
+
+                        <div className="grid gap-x-8 gap-y-3 border-y border-slate-200 py-4 text-sm sm:grid-cols-2">
+                          <div><p className="text-xs text-slate-500">From account</p><p className="mt-1 font-medium">{sourceAccount?.accountType} •••• {sourceAccount?.accountNumber.slice(-4)} ({sourceAccount?.currency})</p></div>
+                          <div><p className="text-xs text-slate-500">Beneficiary</p><p className="mt-1 font-medium">{request.draft.beneficiaryName}</p></div>
+                          <div><p className="text-xs text-slate-500">Beneficiary address</p><p className="mt-1 font-medium">{request.draft.beneficiaryAddress}, {countryName(request.draft.beneficiaryCountry)}</p></div>
+                          <div><p className="text-xs text-slate-500">Bank</p><p className="mt-1 font-medium">{request.draft.destinationBankName}</p></div>
+                          <div><p className="text-xs text-slate-500">Bank address</p><p className="mt-1 font-medium">{request.draft.destinationBankAddress}, {countryName(request.draft.destinationBankCountry)}</p></div>
+                          <div><p className="text-xs text-slate-500">SWIFT / BIC</p><p className="mt-1 break-all font-mono font-medium">{request.draft.destinationBankSwift}</p></div>
+                          <div className="sm:col-span-2"><p className="text-xs text-slate-500">Beneficiary account / IBAN</p><p className="mt-1 break-all font-mono font-medium">{request.draft.destinationIban}</p></div>
+                          {request.draft.paymentPurpose && <div className="sm:col-span-2"><p className="text-xs text-slate-500">Payment purpose</p><p className="mt-1 font-medium">{request.draft.paymentPurpose}</p></div>}
+                        </div>
+
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <div className="rounded-lg bg-slate-50 p-3">
+                            <p className="text-xs text-slate-500">Requested amount</p>
+                            <p className="mt-1 text-base font-bold text-slate-900">
+                              {formatMoney(Number(request.draft.sourceAmount), sourceAccount?.currency || request.draft.destinationCurrency)}
+                            </p>
+                          </div>
+                          <div className="rounded-lg bg-slate-50 p-3">
+                            <p className="text-xs text-slate-500">Indicative payout amount</p>
+                            <p className="mt-1 text-base font-bold text-slate-900">
+                              {Number.isFinite(destinationEstimate)
+                                ? formatMoney(destinationEstimate, request.draft.destinationCurrency)
+                                : 'Quote unavailable'}
+                            </p>
+                          </div>
+                        </div>
+                        {index < receiptRequests.length - 1 && <hr className="border-slate-200" />}
+                      </article>
+                    );
+                  })}
+                </div>
+
+                <footer className="mt-5 border-t border-slate-200 pt-4 text-xs text-slate-500">
+                  Request recorded successfully. Current status: Pending review.
+                </footer>
+              </div>
+
+              <div className="no-print flex flex-col gap-3 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-white/15 px-4 py-3 text-sm font-semibold text-gray-200 hover:bg-white/5"
+                >
+                  <Printer size={16} /> Print receipt
+                </button>
                 <button
                   type="button"
                   onClick={() => router.push('/dashboard')}

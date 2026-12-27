@@ -60,7 +60,7 @@ export async function PATCH(req: NextRequest) {
           data: {
             userId: tx.initiatedById,
             title: 'Wire transfer request rejected',
-            message: `Your wire transfer request was rejected during review: ${reason}. No funds were moved.`,
+            message: `Your wire transfer request was rejected during review: ${reason}.`,
             type: 'INFO',
           },
         });

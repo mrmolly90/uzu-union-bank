@@ -158,7 +158,7 @@ export async function POST(req: NextRequest) {
         data: {
           userId: decoded.sub,
           title: 'Wire transfer requests received',
-          message: `${transactions.length} wire transfer request${transactions.length === 1 ? '' : 's'} submitted for review. No funds were debited or reserved.`,
+          message: `${transactions.length} wire transfer request${transactions.length === 1 ? '' : 's'} submitted and pending review.`,
           type: 'INFO',
         },
       });
@@ -172,7 +172,7 @@ export async function POST(req: NextRequest) {
         status: request.status,
         createdAt: request.createdAt,
       })),
-      message: 'Requests submitted for review. No funds were debited or reserved.',
+      message: 'Requests submitted and pending review.',
     }, { status: 201 });
   } catch (err) {
     console.error('[Wire Transfer Request POST]', err);

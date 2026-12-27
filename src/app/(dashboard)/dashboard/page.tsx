@@ -1931,7 +1931,7 @@ export default function DashboardPage() {
               </p>
               <Badge variant={getStatusBadge(selectedTx.status) as any} className="mt-2">{selectedTx.status.replace('_', ' ')}</Badge>
               {(selectedTx.status === 'PENDING_REVIEW' || selectedTx.status === 'REJECTED') && (
-                <p className="mt-2 text-xs text-amber-200">Request only — no funds were moved or reserved.</p>
+                <p className="mt-2 text-xs text-amber-200">Request status: {selectedTx.status.replace('_', ' ')}.</p>
               )}
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -2022,7 +2022,7 @@ export default function DashboardPage() {
             <div className="border-t border-bybit-border pt-3 text-center">
               <p className="text-[10px] text-amber-400">
                 {receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED'
-                  ? 'Request receipt only. No funds were moved; this is not proof of payment.'
+                  ? `Request status: ${receiptTx.status.replace('_', ' ')}.`
                   : 'This record does not confirm settlement by a bank or payment network.'}
               </p>
               <button onClick={() => copyToClipboard(
