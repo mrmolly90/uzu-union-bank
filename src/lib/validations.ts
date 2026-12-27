@@ -29,7 +29,13 @@ export const transferSchema = z.object({
     .refine(v => v.length > 0, 'SWIFT/BIC code is required')
     .refine(v => /^[A-Z0-9 .-]+$/.test(v), 'SWIFT/BIC can only contain letters, numbers, spaces, dashes or dots')
     .refine(v => v.replace(/[ .-]/g, '').length >= 4, 'SWIFT/BIC must be at least 4 characters'),
-  destinationBankName: z.string().max(100).optional().default(''),
+  destinationBankName: z.string().trim().min(2).max(100),
+  beneficiaryName: z.string().trim().min(2).max(120),
+  beneficiaryAddress: z.string().trim().min(5).max(200),
+  beneficiaryCountry: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Enter a valid beneficiary country code'),
+  destinationBankAddress: z.string().trim().min(5).max(200),
+  destinationBankCountry: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Enter a valid bank country code'),
+  paymentPurpose: z.string().trim().max(140).optional().default(''),
   destinationIban: z
     .string()
     .max(100, 'IBAN must be 100 characters or fewer')

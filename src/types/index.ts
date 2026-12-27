@@ -41,6 +41,13 @@ export interface TransactionRecord {
   sourceAccountId: string;
   destinationBankSwift: string;
   destinationIban: string;
+  destinationBankName?: string;
+  beneficiaryName?: string;
+  beneficiaryAddress?: string;
+  beneficiaryCountry?: string;
+  destinationBankAddress?: string;
+  destinationBankCountry?: string;
+  paymentPurpose?: string;
   sourceAmount: number;
   sourceCurrency: Currency;
   destinationAmount: number;

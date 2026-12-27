@@ -40,6 +40,12 @@ interface AdminTransaction {
   destinationBankSwift: string;
   destinationBankName: string;
   destinationIban: string;
+  beneficiaryName: string;
+  beneficiaryAddress: string;
+  beneficiaryCountry: string;
+  destinationBankAddress: string;
+  destinationBankCountry: string;
+  paymentPurpose: string;
   sourceAmount: number;
   sourceCurrency: string;
   destinationAmount: number;
@@ -577,6 +583,7 @@ export default function AdminPanelPage() {
     tx.id.toLowerCase().includes(txSearch.toLowerCase()) ||
     tx.destinationBankSwift.toLowerCase().includes(txSearch.toLowerCase()) ||
     tx.destinationBankName.toLowerCase().includes(txSearch.toLowerCase()) ||
+    tx.beneficiaryName.toLowerCase().includes(txSearch.toLowerCase()) ||
     tx.initiatedBy?.fullName?.toLowerCase().includes(txSearch.toLowerCase())
   );
 
@@ -987,6 +994,18 @@ export default function AdminPanelPage() {
                             <p className="text-xs text-white">{tx.destinationBankName || tx.destinationBankSwift}</p>
                             <p className="text-[9px] text-slate-500 font-mono">{tx.destinationIban.slice(0, 12)}...</p>
                             {tx.status === 'PENDING_REVIEW' && <p className="mt-1 text-[9px] text-amber-400">Wire request — review only</p>}
+                            {tx.beneficiaryName && (
+                              <details className="mt-1 text-[9px] text-slate-400">
+                                <summary className="cursor-pointer text-cyan-300">Full wire details</summary>
+                                <div className="mt-2 space-y-1 break-words">
+                                  <p>Beneficiary: {tx.beneficiaryName} · {tx.beneficiaryAddress} · {tx.beneficiaryCountry}</p>
+                                  <p>Bank: {tx.destinationBankName} · {tx.destinationBankAddress} · {tx.destinationBankCountry}</p>
+                                  <p>SWIFT/BIC: {tx.destinationBankSwift}</p>
+                                  <p>IBAN/account: {tx.destinationIban}</p>
+                                  {tx.paymentPurpose && <p>Purpose: {tx.paymentPurpose}</p>}
+                                </div>
+                              </details>
+                            )}
                           </div>
                         </td>
                         <td className="p-3 text-right">

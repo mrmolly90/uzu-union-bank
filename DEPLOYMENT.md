@@ -41,7 +41,7 @@ npm run db:setup:turso
 npm run dev
 ```
 
-`.env.turso` is Git-ignored. The development, Turso connection check, schema setup, and SQLite migration commands load it explicitly. Run `npm run db:check:turso` to verify connectivity with a read-only `SELECT 1` before schema setup. Keep distinct Turso credentials for Preview and Production; do not point local tools at Production unless the operation is explicitly intended.
+`.env.turso` is Git-ignored. The development, Turso connection check, schema setup, and SQLite migration commands load it explicitly. Run `npm run db:setup:turso` to create or safely extend the schema, then `npm run db:check:turso` to verify connectivity and the wire-request detail columns. Keep distinct Turso credentials for Preview and Production; do not point local tools at Production unless the operation is explicitly intended.
 
 ### Database Setup
 

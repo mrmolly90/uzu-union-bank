@@ -1,9 +1,11 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, ArrowRight, Loader2, Plus, Trash2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Loader2, Plus, Trash2 } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
+import { COUNTRIES } from '@/lib/countries';
 import { useAuthStore } from '@/store/auth';
 import type { ExchangeRatePair } from '@/types';
 
@@ -19,20 +21,39 @@ interface WireAccount {
 interface WireDraft {
   id: string;
   sourceAccountId: string;
+  beneficiaryName: string;
+  beneficiaryAddress: string;
+  beneficiaryCountry: string;
   destinationBankName: string;
+  destinationBankAddress: string;
+  destinationBankCountry: string;
   destinationBankSwift: string;
   destinationIban: string;
+  paymentPurpose: string;
   sourceAmount: string;
   destinationCurrency: string;
+}
+
+interface ReceiptRequest {
+  id: string;
+  status: string;
+  createdAt: string;
+  draft: WireDraft;
 }
 
 function createDraft(id: string, sourceAccountId = '', currency = 'USD'): WireDraft {
   return {
     id,
     sourceAccountId,
+    beneficiaryName: '',
+    beneficiaryAddress: '',
+    beneficiaryCountry: '',
     destinationBankName: '',
+    destinationBankAddress: '',
+    destinationBankCountry: '',
     destinationBankSwift: '',
     destinationIban: '',
+    paymentPurpose: '',
     sourceAmount: '',
     destinationCurrency: currency,
   };
@@ -41,10 +62,30 @@ function createDraft(id: string, sourceAccountId = '', currency = 'USD'): WireDr
 function getRate(rates: ExchangeRatePair[], base: string, quote: string): number | null {
   if (base === quote) return 1;
   const direct = rates.find(rate => rate.base === base && rate.quote === quote);
-  if (direct && Number(direct.rate) > 0) return Number(direct.rate);
+  if (direct && Number.isFinite(Number(direct.rate)) && Number(direct.rate) > 0) {
+    return Number(direct.rate);
+  }
   const inverse = rates.find(rate => rate.base === quote && rate.quote === base);
-  if (inverse && Number(inverse.rate) > 0) return 1 / Number(inverse.rate);
+  if (inverse && Number.isFinite(Number(inverse.rate)) && Number(inverse.rate) > 0) {
+    return 1 / Number(inverse.rate);
+  }
   return null;
+}
+
+function formatMoney(amount: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `${amount.toLocaleString()} ${currency}`;
+  }
+}
+
+function countryName(code: string): string {
+  return COUNTRIES.find(country => country.code === code)?.name || code;
 }
 
 export default function TransferPage() {
@@ -53,11 +94,13 @@ export default function TransferPage() {
   const [accounts, setAccounts] = useState<WireAccount[]>([]);
   const [rates, setRates] = useState<ExchangeRatePair[]>([]);
   const [drafts, setDrafts] = useState<WireDraft[]>([createDraft('draft-1')]);
+  const [receiptRequests, setReceiptRequests] = useState<ReceiptRequest[]>([]);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [acknowledged, setAcknowledged] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [success, setSuccess] = useState('');
 
   useEffect(() => {
     if (!hydrated) return;
@@ -133,7 +176,6 @@ export default function TransferPage() {
 
     setSubmitting(true);
     setError('');
-    setSuccess('');
     try {
       const response = await fetch('/api/transactions', {
         method: 'POST',
@@ -157,15 +199,29 @@ export default function TransferPage() {
       if (!response.ok) {
         throw new Error(data.error || `Could not submit requests (HTTP ${response.status}).`);
       }
+      if (!Array.isArray(data.requests) || data.requests.length !== drafts.length) {
+        throw new Error('The server did not confirm every request in this batch.');
+      }
 
-      const submittedCount = Array.isArray(data.requests) ? data.requests.length : drafts.length;
-      setSuccess(`${submittedCount} wire transfer request${submittedCount === 1 ? '' : 's'} submitted for review. No funds were debited or reserved.`);
-      setDrafts([createDraft(crypto.randomUUID(), accounts[0]?.id, accounts[0]?.currency || 'USD')]);
+      setReceiptRequests(data.requests.map((request: { id: string; status: string; createdAt: string }, index: number) => ({
+        ...request,
+        draft: drafts[index],
+      })));
+      setStep(3);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'Could not submit wire transfer requests.');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const startAnotherBatch = () => {
+    const firstAccount = accounts[0];
+    setDrafts([createDraft(crypto.randomUUID(), firstAccount?.id, firstAccount?.currency || 'USD')]);
+    setReceiptRequests([]);
+    setAcknowledged(false);
+    setError('');
+    setStep(1);
   };
 
   if (!hydrated || loading) {
@@ -176,6 +232,8 @@ export default function TransferPage() {
     );
   }
 
+  const stepLabels = ['Recipient details', 'Amount & review', 'Request receipt'];
+
   return (
     <div className="min-h-screen bg-bybit-bg px-4 py-10 text-white">
       <main className="mx-auto w-full max-w-3xl">
@@ -185,27 +243,226 @@ export default function TransferPage() {
               <AlertCircle size={25} className="text-amber-400" />
             </div>
             <div>
-              <h1 className="text-2xl font-bold">Wire transfer requests</h1>
+              <h1 className="text-2xl font-bold">International wire request</h1>
               <p className="mt-1 text-sm text-gray-400">
-                Submit one or more requests together for admin review.
+                Enter recipient details, review the request, then save its receipt.
               </p>
             </div>
           </div>
 
+          <ol className="mb-6 grid grid-cols-3 gap-2" aria-label="Wire request steps">
+            {stepLabels.map((label, index) => {
+              const number = index + 1;
+              const current = step === number;
+              const complete = step > number;
+              return (
+                <li key={label} className={`rounded-lg border px-2 py-3 text-center text-xs sm:text-sm ${
+                  current ? 'border-bybit-yellow text-bybit-yellow' : complete ? 'border-emerald-500/40 text-emerald-300' : 'border-white/10 text-gray-500'
+                }`}>
+                  <span className="mr-1 font-bold">{complete ? '✓' : number}.</span>{label}
+                </li>
+              );
+            })}
+          </ol>
+
           <div className="mb-6 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
-            Requests remain pending until reviewed. This form does not send money or debit or reserve funds.
-            Amounts and exchange rates are estimates only; no external payment processor is connected.
+            This is a request-only flow. It does not send a wire, debit or reserve funds, or confirm bank settlement.
+            Any receipt below is proof of request submission only—not proof of payment.
           </div>
 
           {error && <p role="alert" className="mb-4 rounded-lg bg-red-500/10 p-3 text-sm text-red-300">{error}</p>}
           {notice && <p role="status" className="mb-4 rounded-lg bg-blue-500/10 p-3 text-sm text-blue-200">{notice}</p>}
-          {success && <p role="status" className="mb-4 rounded-lg bg-emerald-500/10 p-3 text-sm text-emerald-200">{success}</p>}
 
           {accounts.length === 0 ? (
             <p className="rounded-lg border border-white/10 p-4 text-sm text-gray-400">
               No active source accounts are available for a wire request.
             </p>
-          ) : (
+          ) : step === 1 ? (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                setError('');
+                setStep(2);
+              }}
+              className="space-y-5"
+            >
+              {drafts.map((draft, index) => (
+                <fieldset key={draft.id} className="space-y-4 rounded-xl border border-white/10 p-4 sm:p-5">
+                  <div className="flex items-center justify-between">
+                    <legend className="px-1 text-sm font-semibold text-white">Recipient {index + 1}</legend>
+                    {drafts.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setDrafts(current => current.filter(item => item.id !== draft.id))}
+                        className="inline-flex items-center gap-1 text-xs text-red-300 hover:text-red-200"
+                        aria-label={`Remove recipient ${index + 1}`}
+                      >
+                        <Trash2 size={14} /> Remove
+                      </button>
+                    )}
+                  </div>
+
+                  <label className="block text-sm text-gray-300">
+                    From account
+                    <select
+                      required
+                      value={draft.sourceAccountId}
+                      onChange={event => {
+                        const account = accounts.find(item => item.id === event.target.value);
+                        updateDraft(draft.id, {
+                          sourceAccountId: event.target.value,
+                          destinationCurrency: account?.currency || 'USD',
+                        });
+                      }}
+                      className="mt-2 w-full rounded-lg border border-white/10 bg-bybit-bg px-3 py-3 text-white"
+                    >
+                      {accounts.map(account => (
+                        <option key={account.id} value={account.id}>
+                          {account.accountType} •••• {account.accountNumber.slice(-4)} — {account.currency}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <label className="block text-sm text-gray-300">
+                      Beneficiary full legal name
+                      <input
+                        required
+                        minLength={2}
+                        maxLength={120}
+                        value={draft.beneficiaryName}
+                        onChange={event => updateDraft(draft.id, { beneficiaryName: event.target.value })}
+                        autoComplete="name"
+                        className="mt-2 w-full rounded-lg border border-white/10 bg-bybit-bg px-3 py-3 text-white"
+                      />
+                    </label>
+                    <label className="block text-sm text-gray-300">
+                      Beneficiary country
+                      <select
+                        required
+                        value={draft.beneficiaryCountry}
+                        onChange={event => updateDraft(draft.id, { beneficiaryCountry: event.target.value })}
+                        className="mt-2 w-full rounded-lg border border-white/10 bg-bybit-bg px-3 py-3 text-white"
+                      >
+                        <option value="">Select country</option>
+                        {COUNTRIES.map(country => <option key={country.code} value={country.code}>{country.name}</option>)}
+                      </select>
+                    </label>
+                  </div>
+
+                  <label className="block text-sm text-gray-300">
+                    Beneficiary street address
+                    <textarea
+                      required
+                      minLength={5}
+                      maxLength={200}
+                      rows={2}
+                      value={draft.beneficiaryAddress}
+                      onChange={event => updateDraft(draft.id, { beneficiaryAddress: event.target.value })}
+                      autoComplete="street-address"
+                      className="mt-2 w-full resize-y rounded-lg border border-white/10 bg-bybit-bg px-3 py-3 text-white"
+                    />
+                  </label>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <label className="block text-sm text-gray-300">
+                      Beneficiary bank name
+                      <input
+                        required
+                        minLength={2}
+                        maxLength={100}
+                        value={draft.destinationBankName}
+                        onChange={event => updateDraft(draft.id, { destinationBankName: event.target.value })}
+                        autoComplete="organization"
+                        className="mt-2 w-full rounded-lg border border-white/10 bg-bybit-bg px-3 py-3 text-white"
+                      />
+                    </label>
+                    <label className="block text-sm text-gray-300">
+                      Bank country
+                      <select
+                        required
+                        value={draft.destinationBankCountry}
+                        onChange={event => updateDraft(draft.id, { destinationBankCountry: event.target.value })}
+                        className="mt-2 w-full rounded-lg border border-white/10 bg-bybit-bg px-3 py-3 text-white"
+                      >
+                        <option value="">Select country</option>
+                        {COUNTRIES.map(country => <option key={country.code} value={country.code}>{country.name}</option>)}
+                      </select>
+                    </label>
+                  </div>
+
+                  <label className="block text-sm text-gray-300">
+                    Bank street address
+                    <textarea
+                      required
+                      minLength={5}
+                      maxLength={200}
+                      rows={2}
+                      value={draft.destinationBankAddress}
+                      onChange={event => updateDraft(draft.id, { destinationBankAddress: event.target.value })}
+                      autoComplete="street-address"
+                      className="mt-2 w-full resize-y rounded-lg border border-white/10 bg-bybit-bg px-3 py-3 text-white"
+                    />
+                  </label>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <label className="block text-sm text-gray-300">
+                      SWIFT / BIC
+                      <input
+                        required
+                        maxLength={100}
+                        value={draft.destinationBankSwift}
+                        onChange={event => updateDraft(draft.id, { destinationBankSwift: event.target.value })}
+                        autoComplete="off"
+                        className="mt-2 w-full rounded-lg border border-white/10 bg-bybit-bg px-3 py-3 text-white"
+                      />
+                    </label>
+                    <label className="block text-sm text-gray-300">
+                      Beneficiary account / IBAN
+                      <input
+                        required
+                        maxLength={100}
+                        value={draft.destinationIban}
+                        onChange={event => updateDraft(draft.id, { destinationIban: event.target.value })}
+                        autoComplete="off"
+                        className="mt-2 w-full rounded-lg border border-white/10 bg-bybit-bg px-3 py-3 text-white"
+                      />
+                    </label>
+                  </div>
+
+                  <label className="block text-sm text-gray-300">
+                    Payment purpose (optional)
+                    <input
+                      maxLength={140}
+                      value={draft.paymentPurpose}
+                      onChange={event => updateDraft(draft.id, { paymentPurpose: event.target.value })}
+                      placeholder="e.g. Family support or invoice payment"
+                      className="mt-2 w-full rounded-lg border border-white/10 bg-bybit-bg px-3 py-3 text-white placeholder:text-gray-600"
+                    />
+                  </label>
+                </fieldset>
+              ))}
+
+              <div className="flex flex-col gap-3 sm:flex-row">
+                {drafts.length < 10 && (
+                  <button
+                    type="button"
+                    onClick={addDraft}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 px-4 py-3 text-sm font-semibold text-gray-200 hover:bg-white/5"
+                  >
+                    <Plus size={16} /> Add another recipient
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="flex-1 rounded-xl bg-bybit-yellow px-4 py-3 text-sm font-bold text-bybit-bg hover:brightness-110"
+                >
+                  Continue to amount and review
+                </button>
+              </div>
+            </form>
+          ) : step === 2 ? (
             <form onSubmit={submitRequests} className="space-y-5">
               {drafts.map((draft, index) => {
                 const sourceAccount = accounts.find(account => account.id === draft.sourceAccountId);
@@ -222,80 +479,20 @@ export default function TransferPage() {
 
                 return (
                   <fieldset key={draft.id} className="space-y-4 rounded-xl border border-white/10 p-4 sm:p-5">
-                    <div className="flex items-center justify-between">
-                      <legend className="px-1 text-sm font-semibold text-white">Request {index + 1}</legend>
-                      {drafts.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => setDrafts(current => current.filter(item => item.id !== draft.id))}
-                          className="inline-flex items-center gap-1 text-xs text-red-300 hover:text-red-200"
-                          aria-label={`Remove request ${index + 1}`}
-                        >
-                          <Trash2 size={14} /> Remove
-                        </button>
-                      )}
+                    <legend className="px-1 text-sm font-semibold text-white">Review request {index + 1}</legend>
+                    <div className="grid gap-2 rounded-lg bg-white/5 p-3 text-sm sm:grid-cols-2">
+                      <p><span className="text-gray-500">From account:</span> {sourceAccount?.accountType} •••• {sourceAccount?.accountNumber.slice(-4)} ({sourceCurrency})</p>
+                      <p><span className="text-gray-500">Beneficiary:</span> {draft.beneficiaryName}</p>
+                      <p><span className="text-gray-500">Beneficiary country:</span> {countryName(draft.beneficiaryCountry)}</p>
+                      <p><span className="text-gray-500">Bank:</span> {draft.destinationBankName}</p>
+                      <p><span className="text-gray-500">Bank country:</span> {countryName(draft.destinationBankCountry)}</p>
+                      <p className="break-all"><span className="text-gray-500">SWIFT / BIC:</span> {draft.destinationBankSwift}</p>
+                      <p className="break-all"><span className="text-gray-500">IBAN / account:</span> {draft.destinationIban}</p>
+                      {draft.paymentPurpose && <p className="sm:col-span-2"><span className="text-gray-500">Purpose:</span> {draft.paymentPurpose}</p>}
                     </div>
-
-                    <label className="block text-sm text-gray-300">
-                      From account
-                      <select
-                        required
-                        value={draft.sourceAccountId}
-                        onChange={event => {
-                          const account = accounts.find(item => item.id === event.target.value);
-                          updateDraft(draft.id, {
-                            sourceAccountId: event.target.value,
-                            destinationCurrency: account?.currency || 'USD',
-                          });
-                        }}
-                        className="mt-2 w-full rounded-lg border border-white/10 bg-bybit-bg px-3 py-3 text-white"
-                      >
-                        {accounts.map(account => (
-                          <option key={account.id} value={account.id}>
-                            {account.accountType} •••• {account.accountNumber.slice(-4)} — {account.currency}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-
                     <div className="grid gap-4 sm:grid-cols-2">
                       <label className="block text-sm text-gray-300">
-                        Beneficiary bank
-                        <input
-                          value={draft.destinationBankName}
-                          onChange={event => updateDraft(draft.id, { destinationBankName: event.target.value })}
-                          maxLength={100}
-                          placeholder="Bank name"
-                          className="mt-2 w-full rounded-lg border border-white/10 bg-bybit-bg px-3 py-3 text-white placeholder:text-gray-600"
-                        />
-                      </label>
-                      <label className="block text-sm text-gray-300">
-                        SWIFT / BIC
-                        <input
-                          required
-                          value={draft.destinationBankSwift}
-                          onChange={event => updateDraft(draft.id, { destinationBankSwift: event.target.value })}
-                          maxLength={100}
-                          placeholder="Bank identifier"
-                          className="mt-2 w-full rounded-lg border border-white/10 bg-bybit-bg px-3 py-3 text-white placeholder:text-gray-600"
-                        />
-                      </label>
-                    </div>
-
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <label className="block text-sm text-gray-300">
-                        Beneficiary account / IBAN
-                        <input
-                          required
-                          value={draft.destinationIban}
-                          onChange={event => updateDraft(draft.id, { destinationIban: event.target.value })}
-                          maxLength={100}
-                          placeholder="Account number or IBAN"
-                          className="mt-2 w-full rounded-lg border border-white/10 bg-bybit-bg px-3 py-3 text-white placeholder:text-gray-600"
-                        />
-                      </label>
-                      <label className="block text-sm text-gray-300">
-                        Amount
+                        Amount from {sourceAccount?.accountType || 'account'} ({sourceCurrency})
                         <input
                           required
                           type="number"
@@ -307,10 +504,7 @@ export default function TransferPage() {
                           className="mt-2 w-full rounded-lg border border-white/10 bg-bybit-bg px-3 py-3 text-white placeholder:text-gray-600"
                         />
                       </label>
-                    </div>
-
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                      <label className="block flex-1 text-sm text-gray-300">
+                      <label className="block text-sm text-gray-300">
                         Requested payout currency
                         <select
                           required
@@ -321,52 +515,125 @@ export default function TransferPage() {
                           {destinationCurrencies.map(currency => <option key={currency} value={currency}>{currency}</option>)}
                         </select>
                       </label>
-                      <div className="flex min-h-11 items-center gap-2 text-sm text-gray-400">
-                        <ArrowRight size={16} />
-                        {estimate === null
-                          ? 'No quote available'
-                          : new Intl.NumberFormat(undefined, {
-                            style: 'currency',
-                            currency: draft.destinationCurrency,
-                            maximumFractionDigits: 2,
-                          }).format(estimate)}
-                        {estimate !== null && <span className="text-xs">(estimate)</span>}
-                      </div>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg border border-white/10 p-3 text-sm">
+                      <span className="text-gray-400">Indicative payout estimate</span>
+                      <span className="font-semibold text-white">
+                        {estimate === null ? 'No quote available' : formatMoney(estimate, draft.destinationCurrency)}
+                      </span>
                     </div>
                   </fieldset>
                 );
               })}
 
+              <label className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm text-amber-100">
+                <input
+                  required
+                  type="checkbox"
+                  checked={acknowledged}
+                  onChange={event => setAcknowledged(event.target.checked)}
+                  className="mt-1 accent-amber-400"
+                />
+                <span>I understand this only submits a request for review. No money will be sent, debited, or reserved.</span>
+              </label>
+
               <div className="flex flex-col gap-3 sm:flex-row">
-                {drafts.length < 10 && (
-                  <button
-                    type="button"
-                    onClick={addDraft}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 px-4 py-3 text-sm font-semibold text-gray-200 hover:bg-white/5"
-                  >
-                    <Plus size={16} /> Add another request
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => { setError(''); setStep(1); }}
+                  className="rounded-xl border border-white/15 px-4 py-3 text-sm font-semibold text-gray-200 hover:bg-white/5"
+                >
+                  Back to recipient details
+                </button>
                 <button
                   type="submit"
                   disabled={submitting}
                   className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-bybit-yellow px-4 py-3 text-sm font-bold text-bybit-bg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {submitting ? <Loader2 size={17} className="animate-spin" /> : null}
-                  {submitting ? 'Submitting requests…' : `Submit ${drafts.length} request${drafts.length === 1 ? '' : 's'} for review`}
+                  {submitting && <Loader2 size={17} className="animate-spin" />}
+                  {submitting ? 'Submitting request…' : `Submit ${drafts.length} request${drafts.length === 1 ? '' : 's'} for review`}
                 </button>
               </div>
-              <p className="text-xs text-gray-500">You can submit up to 10 separate requests in one batch. No funds are moved.</p>
             </form>
+          ) : (
+            <section aria-labelledby="wire-receipt-title" className="space-y-5">
+              <div className="text-center">
+                <CheckCircle2 size={42} className="mx-auto mb-3 text-emerald-400" />
+                <h2 id="wire-receipt-title" className="text-xl font-bold">Request receipt</h2>
+                <p className="mt-1 text-sm text-gray-400">Your request was recorded for review.</p>
+              </div>
+              <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-center text-sm font-semibold text-red-200">
+                NOT EXECUTED — this is not proof of payment or bank settlement. No funds were debited or reserved.
+              </div>
+              {receiptRequests.map((request, index) => {
+                const sourceAccount = accounts.find(account => account.id === request.draft.sourceAccountId);
+                const rate = getRate(rates, sourceAccount?.currency || '', request.draft.destinationCurrency);
+                const destinationEstimate = rate
+                  ? Number(request.draft.sourceAmount) * rate
+                  : Number.NaN;
+                return (
+                  <div key={request.id} className="space-y-3 rounded-xl border border-white/10 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="text-xs uppercase tracking-wide text-gray-500">Request reference</p>
+                        <p className="break-all font-mono text-sm text-white">UZU-WR-{request.id}</p>
+                      </div>
+                      <span className="rounded-full bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-300">
+                        {request.status.replace('_', ' ')}
+                      </span>
+                    </div>
+                    <div className="grid gap-2 text-sm sm:grid-cols-2">
+                      <p><span className="text-gray-500">From account:</span> {sourceAccount?.accountType} •••• {sourceAccount?.accountNumber.slice(-4)}</p>
+                      <p><span className="text-gray-500">Recipient:</span> {request.draft.beneficiaryName}</p>
+                      <p><span className="text-gray-500">Country:</span> {countryName(request.draft.beneficiaryCountry)}</p>
+                      <p className="sm:col-span-2"><span className="text-gray-500">Recipient address:</span> {request.draft.beneficiaryAddress}</p>
+                      <p><span className="text-gray-500">Bank:</span> {request.draft.destinationBankName}</p>
+                      <p><span className="text-gray-500">Bank country:</span> {countryName(request.draft.destinationBankCountry)}</p>
+                      <p className="sm:col-span-2"><span className="text-gray-500">Bank address:</span> {request.draft.destinationBankAddress}</p>
+                      <p><span className="text-gray-500">SWIFT/BIC:</span> {request.draft.destinationBankSwift}</p>
+                      <p className="break-all"><span className="text-gray-500">Account:</span> {request.draft.destinationIban}</p>
+                      <p><span className="text-gray-500">Requested amount:</span> {formatMoney(Number(request.draft.sourceAmount), sourceAccount?.currency || request.draft.destinationCurrency)}</p>
+                      <p><span className="text-gray-500">Payout estimate:</span> {Number.isFinite(destinationEstimate)
+                        ? formatMoney(destinationEstimate, request.draft.destinationCurrency)
+                        : 'Unavailable'}</p>
+                      <p className="sm:col-span-2"><span className="text-gray-500">Submitted:</span> {new Date(request.createdAt).toLocaleString()}</p>
+                      {request.draft.paymentPurpose && <p className="sm:col-span-2"><span className="text-gray-500">Purpose:</span> {request.draft.paymentPurpose}</p>}
+                    </div>
+                    {index < receiptRequests.length - 1 && <hr className="border-white/10" />}
+                  </div>
+                );
+              })}
+              <p className="text-xs text-gray-500">
+                Any exchange-rate amount is indicative only. A real transfer requires a supported provider and confirmation.
+              </p>
+              <div className="flex flex-col gap-3 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={() => router.push('/dashboard')}
+                  className="flex-1 rounded-xl border border-white/15 px-4 py-3 text-sm font-semibold text-gray-200 hover:bg-white/5"
+                >
+                  Return to dashboard
+                </button>
+                <button
+                  type="button"
+                  onClick={startAnotherBatch}
+                  className="flex-1 rounded-xl bg-bybit-yellow px-4 py-3 text-sm font-bold text-bybit-bg hover:brightness-110"
+                >
+                  Create another request
+                </button>
+              </div>
+            </section>
           )}
 
-          <button
-            type="button"
-            onClick={() => router.push('/dashboard')}
-            className="mt-6 text-sm text-gray-400 hover:text-white"
-          >
-            Return to dashboard
-          </button>
+          {step !== 3 && (
+            <button
+              type="button"
+              onClick={() => router.push('/dashboard')}
+              className="mt-6 text-sm text-gray-400 hover:text-white"
+            >
+              Return to dashboard
+            </button>
+          )}
         </Card>
       </main>
     </div>

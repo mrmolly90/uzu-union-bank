@@ -120,6 +120,25 @@ async function main() {
       console.log('Added the missing User.transferPaused column.');
     }
 
+    const transactionColumns = await client.execute('PRAGMA table_info("Transaction")');
+    const existingTransactionColumns = new Set(transactionColumns.rows.map((row) => String(row.name)));
+    const requestColumns = [
+      ['beneficiaryName', ''],
+      ['beneficiaryAddress', ''],
+      ['beneficiaryCountry', ''],
+      ['destinationBankAddress', ''],
+      ['destinationBankCountry', ''],
+      ['paymentPurpose', ''],
+    ];
+    for (const [column, defaultValue] of requestColumns) {
+      if (!existingTransactionColumns.has(column)) {
+        await client.execute(
+          `ALTER TABLE "Transaction" ADD COLUMN "${column}" TEXT NOT NULL DEFAULT '${defaultValue}'`
+        );
+        console.log(`Added the missing Transaction.${column} column.`);
+      }
+    }
+
     for (const indexSql of requiredIndexes) {
       await client.execute(indexSql);
     }

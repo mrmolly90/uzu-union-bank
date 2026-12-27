@@ -17,7 +17,21 @@ async function main(): Promise<void> {
     if (Number(result.rows[0]?.connected) !== 1) {
       throw new Error('Turso connection check returned an unexpected result.');
     }
-    console.log('Turso connection check passed.');
+    const transactionColumns = await client.execute('PRAGMA table_info("Transaction")');
+    const availableColumns = new Set(transactionColumns.rows.map(row => String(row.name)));
+    const requiredColumns = [
+      'beneficiaryName',
+      'beneficiaryAddress',
+      'beneficiaryCountry',
+      'destinationBankAddress',
+      'destinationBankCountry',
+      'paymentPurpose',
+    ];
+    const missingColumns = requiredColumns.filter(column => !availableColumns.has(column));
+    if (missingColumns.length > 0) {
+      throw new Error(`Transaction schema is missing required wire-detail columns: ${missingColumns.join(', ')}.`);
+    }
+    console.log('Turso connection and wire request schema check passed.');
   } finally {
     client.close();
   }

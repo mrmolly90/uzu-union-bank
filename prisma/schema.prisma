@@ -111,6 +111,12 @@ model Transaction {
   destinationBankSwift  String
   destinationIban       String
   destinationBankName   String    @default("")
+  beneficiaryName       String    @default("")
+  beneficiaryAddress    String    @default("")
+  beneficiaryCountry    String    @default("")
+  destinationBankAddress String   @default("")
+  destinationBankCountry String   @default("")
+  paymentPurpose        String    @default("")
   sourceAmount          Decimal
   sourceCurrency        String
   destinationAmount     Decimal

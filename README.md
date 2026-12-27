@@ -19,7 +19,7 @@
 
 ### 🌐 Transfers
 - Internal account transfer workflows are available where configured
-- Wire transfer requests can be submitted for admin review, but remain pending and never debit or reserve funds until a verified payment processor and settlement flow are integrated
+- International wire requests use a three-step details, review, and request-receipt flow; they remain pending and never debit or reserve funds until a verified payment processor and settlement flow are integrated
 - The application does not claim SWIFT, ISO 20022, or other payment-network connectivity
 
 ### ₿ Crypto

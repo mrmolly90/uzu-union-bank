@@ -147,6 +147,12 @@ async function ensureLatestSchema(prisma: PrismaClient): Promise<void> {
         "destinationBankSwift" TEXT NOT NULL,
         "destinationIban" TEXT NOT NULL,
         "destinationBankName" TEXT NOT NULL DEFAULT '',
+        "beneficiaryName" TEXT NOT NULL DEFAULT '',
+        "beneficiaryAddress" TEXT NOT NULL DEFAULT '',
+        "beneficiaryCountry" TEXT NOT NULL DEFAULT '',
+        "destinationBankAddress" TEXT NOT NULL DEFAULT '',
+        "destinationBankCountry" TEXT NOT NULL DEFAULT '',
+        "paymentPurpose" TEXT NOT NULL DEFAULT '',
         "sourceAmount" DECIMAL NOT NULL,
         "sourceCurrency" TEXT NOT NULL,
         "destinationAmount" DECIMAL NOT NULL,
@@ -271,6 +277,25 @@ async function ensureLatestSchema(prisma: PrismaClient): Promise<void> {
       await prisma.$executeRawUnsafe(
         `ALTER TABLE "User" ADD COLUMN "transferPaused" INTEGER NOT NULL DEFAULT 0`
       );
+    }
+
+    const transactionColumns = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+      'PRAGMA table_info("Transaction")'
+    );
+    const existingTransactionColumns = new Set(transactionColumns.map(column => column.name));
+    for (const column of [
+      'beneficiaryName',
+      'beneficiaryAddress',
+      'beneficiaryCountry',
+      'destinationBankAddress',
+      'destinationBankCountry',
+      'paymentPurpose',
+    ]) {
+      if (!existingTransactionColumns.has(column)) {
+        await prisma.$executeRawUnsafe(
+          `ALTER TABLE "Transaction" ADD COLUMN "${column}" TEXT NOT NULL DEFAULT ''`
+        );
+      }
     }
   } catch (err) {
     console.error('[Prisma] Failed to ensure local SQLite schema:', err);

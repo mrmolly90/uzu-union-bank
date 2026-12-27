@@ -1925,11 +1925,14 @@ export default function DashboardPage() {
       <Modal open={modalOpen === 'TransactionDetail'} onClose={() => setModalOpen(null)} title="Transaction Details">
         {selectedTx && (
           <div className="space-y-5">
-            <div className={`p-4 rounded-xl text-center ${selectedTx.sourceCurrency === selectedTx.destinationCurrency ? 'bg-emerald-500/10 border border-emerald-500/20' : 'bg-red-500/10 border border-red-500/20'}`}>
-              <p className={`text-2xl font-bold ${selectedTx.sourceCurrency === selectedTx.destinationCurrency ? 'text-emerald-400' : 'text-red-400'}`}>
-                {selectedTx.sourceCurrency === selectedTx.destinationCurrency ? '+' : '-'}{formatAmount(Number(selectedTx.sourceAmount), selectedTx.sourceCurrency)}
+            <div className={`p-4 rounded-xl text-center ${selectedTx.status === 'PENDING_REVIEW' || selectedTx.status === 'REJECTED' ? 'bg-amber-500/10 border border-amber-500/20' : selectedTx.sourceCurrency === selectedTx.destinationCurrency ? 'bg-emerald-500/10 border border-emerald-500/20' : 'bg-red-500/10 border border-red-500/20'}`}>
+              <p className={`text-2xl font-bold ${selectedTx.status === 'PENDING_REVIEW' || selectedTx.status === 'REJECTED' ? 'text-amber-400' : selectedTx.sourceCurrency === selectedTx.destinationCurrency ? 'text-emerald-400' : 'text-red-400'}`}>
+                {selectedTx.status === 'PENDING_REVIEW' || selectedTx.status === 'REJECTED' ? '' : selectedTx.sourceCurrency === selectedTx.destinationCurrency ? '+' : '-'}{formatAmount(Number(selectedTx.sourceAmount), selectedTx.sourceCurrency)}
               </p>
               <Badge variant={getStatusBadge(selectedTx.status) as any} className="mt-2">{selectedTx.status.replace('_', ' ')}</Badge>
+              {(selectedTx.status === 'PENDING_REVIEW' || selectedTx.status === 'REJECTED') && (
+                <p className="mt-2 text-xs text-amber-200">Request only — no funds were moved or reserved.</p>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
@@ -1956,6 +1959,15 @@ export default function DashboardPage() {
                 <p className="text-[10px] text-gray-500 uppercase">IBAN</p>
                 <p className="text-xs font-mono font-semibold text-white mt-1">{selectedTx.destinationIban}</p>
               </div>
+              {selectedTx.beneficiaryName && (
+                <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border col-span-2 space-y-2">
+                  <p className="text-[10px] text-gray-500 uppercase">Beneficiary</p>
+                  <p className="text-xs text-white">{selectedTx.beneficiaryName} · {selectedTx.beneficiaryAddress} · {selectedTx.beneficiaryCountry}</p>
+                  <p className="text-[10px] text-gray-500 uppercase">Beneficiary bank</p>
+                  <p className="text-xs text-white">{selectedTx.destinationBankName} · {selectedTx.destinationBankAddress} · {selectedTx.destinationBankCountry}</p>
+                  {selectedTx.paymentPurpose && <p className="text-xs text-gray-300">Purpose: {selectedTx.paymentPurpose}</p>}
+                </div>
+              )}
               {selectedTx.blockchainTxHash && (
                 <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border col-span-2">
                   <p className="text-[10px] text-gray-500 uppercase">Blockchain Hash</p>
@@ -1972,7 +1984,12 @@ export default function DashboardPage() {
       </Modal>
 
       {/* ─── Receipt Modal ─── */}
-      <Modal open={modalOpen === 'Receipt'} onClose={() => setModalOpen(null)} title="Transaction Receipt" className="max-w-md">
+      <Modal
+        open={modalOpen === 'Receipt'}
+        onClose={() => setModalOpen(null)}
+        title={receiptTx?.status === 'PENDING_REVIEW' || receiptTx?.status === 'REJECTED' ? 'Wire Request Receipt' : 'Transaction Receipt'}
+        className="max-w-md"
+      >
         {receiptTx && (
           <div className="space-y-4">
             <div className="text-center border-b border-bybit-border pb-4">
@@ -1983,22 +2000,37 @@ export default function DashboardPage() {
               <p className="text-[10px] text-gray-500 font-mono">Application transaction record</p>
             </div>
             <div className="space-y-2">
-              <div className="flex justify-between text-xs"><span className="text-gray-500">Receipt #</span><span className="text-white font-mono">UZU-RCP-{receiptTx.id.padStart(6, '0')}</span></div>
+              <div className="flex justify-between text-xs"><span className="text-gray-500">{receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED' ? 'Request #' : 'Receipt #'}</span><span className="break-all text-right text-white font-mono">{receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED' ? `UZU-WR-${receiptTx.id}` : `UZU-RCP-${receiptTx.id.padStart(6, '0')}`}</span></div>
               <div className="flex justify-between text-xs"><span className="text-gray-500">Date</span><span className="text-white">{new Date(receiptTx.createdAt).toLocaleString()}</span></div>
-              <div className="flex justify-between text-xs"><span className="text-gray-500">Type</span><span className="text-white">Transfer record</span></div>
+              <div className="flex justify-between text-xs"><span className="text-gray-500">Type</span><span className="text-white">{receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED' ? 'International wire request' : 'Transfer record'}</span></div>
               <div className="border-t border-bybit-border my-2" />
-              <div className="flex justify-between text-sm"><span className="text-gray-400">Amount Sent</span><span className="text-white font-bold">{formatAmount(Number(receiptTx.sourceAmount), receiptTx.sourceCurrency)}</span></div>
-              <div className="flex justify-between text-sm"><span className="text-gray-400">Amount Received</span><span className="text-white font-bold">{formatAmount(Number(receiptTx.destinationAmount), receiptTx.destinationCurrency)}</span></div>
+              <div className="flex justify-between text-sm"><span className="text-gray-400">{receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED' ? 'Requested amount' : 'Amount Sent'}</span><span className="text-white font-bold">{formatAmount(Number(receiptTx.sourceAmount), receiptTx.sourceCurrency)}</span></div>
+              <div className="flex justify-between text-sm"><span className="text-gray-400">{receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED' ? 'Indicative payout' : 'Amount Received'}</span><span className="text-white font-bold">{formatAmount(Number(receiptTx.destinationAmount), receiptTx.destinationCurrency)}</span></div>
               <div className="flex justify-between text-xs"><span className="text-gray-500">Exchange Rate</span><span className="text-white">1 {receiptTx.sourceCurrency} = {receiptTx.exchangeRate} {receiptTx.destinationCurrency}</span></div>
               <div className="border-t border-bybit-border my-2" />
+              {receiptTx.beneficiaryName && <div className="text-xs text-gray-300">
+                <p>Beneficiary: {receiptTx.beneficiaryName}</p>
+                <p>{receiptTx.beneficiaryAddress} · {receiptTx.beneficiaryCountry}</p>
+                <p>Bank: {receiptTx.destinationBankName} · {receiptTx.destinationBankAddress} · {receiptTx.destinationBankCountry}</p>
+                {receiptTx.paymentPurpose && <p>Purpose: {receiptTx.paymentPurpose}</p>}
+              </div>}
               <div className="flex justify-between text-xs"><span className="text-gray-500">Destination bank code</span><span className="text-white font-mono">{receiptTx.destinationBankSwift}</span></div>
               <div className="flex justify-between text-xs"><span className="text-gray-500">Destination account reference</span><span className="text-white font-mono text-[8px]">{receiptTx.destinationIban}</span></div>
               <div className="flex justify-between text-xs"><span className="text-gray-500">Status</span><Badge variant={getStatusBadge(receiptTx.status) as any}>{receiptTx.status.replace('_', ' ')}</Badge></div>
               {receiptTx.blockchainTxHash && <div className="flex justify-between text-xs"><span className="text-gray-500">Blockchain</span><span className="text-bybit-yellow font-mono text-[8px]">{receiptTx.blockchainTxHash}</span></div>}
             </div>
             <div className="border-t border-bybit-border pt-3 text-center">
-              <p className="text-[10px] text-amber-400">This record does not confirm settlement by a bank or payment network.</p>
-              <button onClick={() => copyToClipboard(`UZU-RCP-${receiptTx.id.padStart(6, '0')}`, 'rcp')} className="mt-2 text-[10px] text-bybit-yellow hover:underline flex items-center justify-center gap-1">
+              <p className="text-[10px] text-amber-400">
+                {receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED'
+                  ? 'Request receipt only. No funds were moved; this is not proof of payment.'
+                  : 'This record does not confirm settlement by a bank or payment network.'}
+              </p>
+              <button onClick={() => copyToClipboard(
+                receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED'
+                  ? `UZU-WR-${receiptTx.id}`
+                  : `UZU-RCP-${receiptTx.id.padStart(6, '0')}`,
+                'rcp'
+              )} className="mt-2 text-[10px] text-bybit-yellow hover:underline flex items-center justify-center gap-1">
                 {copied === 'rcp' ? <><Check size={10} /> Copied</> : <><Copy size={10} /> Copy Receipt ID</>}
               </button>
             </div>

@@ -58,6 +58,24 @@ async function main(): Promise<void> {
         'ALTER TABLE "User" ADD COLUMN "transferPaused" BOOLEAN NOT NULL DEFAULT false'
       );
     }
+    const sourceTransactionColumns = await source.$queryRawUnsafe<Array<{ name: string }>>(
+      'PRAGMA table_info("Transaction")'
+    );
+    const existingTransactionColumns = new Set(sourceTransactionColumns.map((column) => column.name));
+    for (const column of [
+      'beneficiaryName',
+      'beneficiaryAddress',
+      'beneficiaryCountry',
+      'destinationBankAddress',
+      'destinationBankCountry',
+      'paymentPurpose',
+    ]) {
+      if (!existingTransactionColumns.has(column)) {
+        await source.$executeRawUnsafe(
+          `ALTER TABLE "Transaction" ADD COLUMN "${column}" TEXT NOT NULL DEFAULT ''`
+        );
+      }
+    }
 
     const sourceTables = await source.$queryRawUnsafe<Array<{ name: string }>>(
       "SELECT name FROM sqlite_master WHERE type = 'table'"
