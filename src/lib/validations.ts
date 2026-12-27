@@ -21,6 +21,7 @@ export const transferSchema = z.object({
   sourceAccountId: z.string().cuid(),
   destinationBankSwift: z
     .string()
+    .max(100, 'SWIFT/BIC must be 100 characters or fewer')
     // Accept ANY SWIFT/BIC-style input the user provides — no strict regex.
     // Normalize by trimming and uppercasing, but allow letters, digits,
     // spaces, dashes and dots so users can wire with any details they choose.
@@ -28,9 +29,10 @@ export const transferSchema = z.object({
     .refine(v => v.length > 0, 'SWIFT/BIC code is required')
     .refine(v => /^[A-Z0-9 .-]+$/.test(v), 'SWIFT/BIC can only contain letters, numbers, spaces, dashes or dots')
     .refine(v => v.replace(/[ .-]/g, '').length >= 4, 'SWIFT/BIC must be at least 4 characters'),
-  destinationBankName: z.string().optional().default(''),
+  destinationBankName: z.string().max(100).optional().default(''),
   destinationIban: z
     .string()
+    .max(100, 'IBAN must be 100 characters or fewer')
     // Accept ANY IBAN-style input — no strict 2-letter/2-digit enforcement.
     .transform(v => v.trim().toUpperCase())
     .refine(v => v.length > 0, 'IBAN is required')
@@ -58,6 +60,11 @@ export const transferSchema = z.object({
   ]),
 });
 
+export const wireTransferBatchSchema = z.object({
+  requests: z.array(transferSchema).min(1).max(10),
+});
+
 export type LoginInput = z.infer<typeof loginSchema>;
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type TransferInput = z.infer<typeof transferSchema>;
+export type WireTransferBatchInput = z.infer<typeof wireTransferBatchSchema>;

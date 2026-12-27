@@ -55,7 +55,7 @@ const sidebarItems = [
   { icon: Wallet, label: 'Accounts', desc: 'Checking, Savings & Multi-currency' },
   { icon: Eye, label: 'Balances', desc: 'Verify checking & savings balances' },
   { icon: ArrowLeftRight, label: 'Domestic Transfer', desc: 'Between checking & savings', modal: 'DomesticTransfer' },
-  { icon: Send, label: 'Wire Transfer', desc: 'Unavailable pending payment integration', action: 'navigate', path: '/transfer' },
+  { icon: Send, label: 'Wire Transfer', desc: 'Submit one or more requests for review', action: 'navigate', path: '/transfer' },
   { icon: Bitcoin, label: 'Crypto Wallet', desc: 'Market quotes only' },
   { icon: Clock, label: 'History', desc: 'Transaction history & receipts' },
   { icon: FileText, label: 'Statements', desc: 'Statement downloads unavailable' },
@@ -427,7 +427,7 @@ export default function DashboardPage() {
   };
 
   const getStatusBadge = (status: string) => {
-    const map: Record<string, string> = { SETTLED: 'confirmed', CLEARED: 'confirmed', MULTISIG_PENDING: 'pending', INITIATED: 'pending', HASHED: 'pending', FAILED: 'error' };
+    const map: Record<string, string> = { SETTLED: 'confirmed', CLEARED: 'confirmed', MULTISIG_PENDING: 'pending', INITIATED: 'pending', HASHED: 'pending', PENDING_REVIEW: 'pending', FAILED: 'error', REJECTED: 'error' };
     return map[status] || 'default';
   };
 
@@ -1002,14 +1002,14 @@ export default function DashboardPage() {
                       {tx.sourceCurrency === tx.destinationCurrency ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}
                     </div>
                     <div>
-                      <p className="text-sm font-medium text-white">{tx.sourceCurrency === tx.destinationCurrency ? 'Deposit' : 'Wire Transfer'}</p>
+                      <p className="text-sm font-medium text-white">{tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' || tx.sourceCurrency !== tx.destinationCurrency ? 'Wire Transfer' : 'Deposit'}</p>
                       <p className="text-xs text-gray-500">{new Date(tx.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} • <span className="font-mono">{tx.destinationBankSwift}</span></p>
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
                     <div className="text-right">
-                      <p className={`text-sm font-semibold ${tx.sourceCurrency === tx.destinationCurrency ? 'text-emerald-400' : 'text-red-400'}`}>
-                        {tx.sourceCurrency === tx.destinationCurrency ? '+' : '-'}{formatAmount(Number(tx.sourceAmount), tx.sourceCurrency)}
+                      <p className={`text-sm font-semibold ${tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' ? 'text-amber-400' : tx.sourceCurrency === tx.destinationCurrency ? 'text-emerald-400' : 'text-red-400'}`}>
+                        {tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' ? '' : tx.sourceCurrency === tx.destinationCurrency ? '+' : '-'}{formatAmount(Number(tx.sourceAmount), tx.sourceCurrency)}
                       </p>
                       <Badge variant={getStatusBadge(tx.status) as any} className="mt-1">{tx.status.replace('_', ' ')}</Badge>
                     </div>
@@ -1899,14 +1899,14 @@ export default function DashboardPage() {
                     {tx.sourceCurrency === tx.destinationCurrency ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}
                   </div>
                   <div>
-                    <p className="text-sm font-medium text-white">{tx.sourceCurrency === tx.destinationCurrency ? 'Deposit' : 'Wire Transfer'}</p>
+                    <p className="text-sm font-medium text-white">{tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' || tx.sourceCurrency !== tx.destinationCurrency ? 'Wire Transfer' : 'Deposit'}</p>
                     <p className="text-xs text-gray-500">{new Date(tx.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="text-right">
-                    <p className={`text-sm font-semibold ${tx.sourceCurrency === tx.destinationCurrency ? 'text-emerald-400' : 'text-red-400'}`}>
-                      {tx.sourceCurrency === tx.destinationCurrency ? '+' : '-'}{formatAmount(Number(tx.sourceAmount), tx.sourceCurrency)}
+                    <p className={`text-sm font-semibold ${tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' ? 'text-amber-400' : tx.sourceCurrency === tx.destinationCurrency ? 'text-emerald-400' : 'text-red-400'}`}>
+                      {tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' ? '' : tx.sourceCurrency === tx.destinationCurrency ? '+' : '-'}{formatAmount(Number(tx.sourceAmount), tx.sourceCurrency)}
                     </p>
                     <Badge variant={getStatusBadge(tx.status) as any} className="mt-1">{tx.status.replace('_', ' ')}</Badge>
                   </div>

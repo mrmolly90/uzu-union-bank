@@ -19,7 +19,7 @@
 
 ### 🌐 Transfers
 - Internal account transfer workflows are available where configured
-- External wire transfers are disabled until a verified payment processor is integrated
+- Wire transfer requests can be submitted for admin review, but remain pending and never debit or reserve funds until a verified payment processor and settlement flow are integrated
 - The application does not claim SWIFT, ISO 20022, or other payment-network connectivity
 
 ### ₿ Crypto

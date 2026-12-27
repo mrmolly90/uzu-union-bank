@@ -1,12 +1,14 @@
 export type KycStatus = 'PENDING' | 'VERIFIED' | 'REJECTED';
 
 export type TransactionStatus =
+  | 'PENDING_REVIEW'
   | 'INITIATED'
   | 'HASHED'
   | 'MULTISIG_PENDING'
   | 'CLEARED'
   | 'SETTLED'
   | 'FAILED'
+  | 'REJECTED'
   | 'REVERSED';
 
 export type Currency = string;

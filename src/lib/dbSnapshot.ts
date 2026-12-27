@@ -222,7 +222,7 @@ export async function takeAdminSnapshot(): Promise<AdminSnapshot> {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     }),
     prisma.transaction.count({
-      where: { status: { in: ['INITIATED', 'HASHED', 'MULTISIG_PENDING'] } },
+      where: { status: { in: ['INITIATED', 'HASHED', 'MULTISIG_PENDING', 'PENDING_REVIEW'] } },
     }),
     prisma.transaction.count({
       where: { status: 'SETTLED' },

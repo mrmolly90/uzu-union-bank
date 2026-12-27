@@ -423,7 +423,9 @@ export default function AdminPanelPage() {
       }
       if (!res.ok) throw new Error(data.error || `Could not update transaction (HTTP ${res.status}).`);
       await fetchAllData(token);
-      setOperationSuccess('Transaction status updated. This is an internal record, not confirmation of external settlement.');
+      setOperationSuccess(newStatus === 'REJECTED'
+        ? 'Wire request rejected. No funds were moved.'
+        : 'Transaction status updated. This is an internal record, not confirmation of external settlement.');
     } catch (err) {
       console.error('[Admin] transaction status error:', err);
       setOperationError(err instanceof Error ? err.message : 'Could not update transaction status.');
@@ -581,18 +583,20 @@ export default function AdminPanelPage() {
   const totalAccounts = users.reduce((sum, user) => sum + user.accounts.length, 0);
   const totalUsers = snapshotStats?.totalUsers ?? users.length;
   const pendingTx = snapshotStats?.pendingTransactions
-    ?? transactions.filter(t => ['INITIATED', 'HASHED', 'MULTISIG_PENDING'].includes(t.status)).length;
+    ?? transactions.filter(t => ['INITIATED', 'HASHED', 'MULTISIG_PENDING', 'PENDING_REVIEW'].includes(t.status)).length;
   const settledTx = snapshotStats?.settledTransactions
     ?? transactions.filter(t => t.status === 'SETTLED').length;
 
   const getStatusColor = (status: string) => {
     const map: Record<string, string> = {
+      PENDING_REVIEW: 'bg-amber-500/10 text-amber-400',
       INITIATED: 'bg-blue-500/10 text-blue-400',
       HASHED: 'bg-purple-500/10 text-purple-400',
       MULTISIG_PENDING: 'bg-amber-500/10 text-amber-400',
       CLEARED: 'bg-cyan-500/10 text-cyan-400',
       SETTLED: 'bg-emerald-500/10 text-emerald-400',
       FAILED: 'bg-red-500/10 text-red-400',
+      REJECTED: 'bg-red-500/10 text-red-400',
       REVERSED: 'bg-orange-500/10 text-orange-400',
     };
     return map[status] || 'bg-slate-500/10 text-slate-400';
@@ -982,6 +986,7 @@ export default function AdminPanelPage() {
                           <div>
                             <p className="text-xs text-white">{tx.destinationBankName || tx.destinationBankSwift}</p>
                             <p className="text-[9px] text-slate-500 font-mono">{tx.destinationIban.slice(0, 12)}...</p>
+                            {tx.status === 'PENDING_REVIEW' && <p className="mt-1 text-[9px] text-amber-400">Wire request — review only</p>}
                           </div>
                         </td>
                         <td className="p-3 text-right">
@@ -999,6 +1004,15 @@ export default function AdminPanelPage() {
                         </td>
                         <td className="p-3 text-center">
                           <div className="flex items-center justify-center gap-1">
+                            {tx.status === 'PENDING_REVIEW' && (
+                              <button onClick={() => {
+                                const reason = prompt('Reason for rejecting this request:');
+                                if (reason !== null) handleStatusChange(tx.id, 'REJECTED', reason);
+                              }} disabled={statusLoading === tx.id}
+                                className="px-2 py-1 rounded bg-red-500/10 text-red-400 text-[9px] hover:bg-red-500/20 transition-colors disabled:opacity-50">
+                                Reject request
+                              </button>
+                            )}
                             {['INITIATED', 'HASHED', 'MULTISIG_PENDING'].includes(tx.status) && (
                               <>
                                 <button onClick={() => handleStatusChange(tx.id, 'CLEARED')} disabled={statusLoading === tx.id}

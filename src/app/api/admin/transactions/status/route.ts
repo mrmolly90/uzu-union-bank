@@ -27,7 +27,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'transactionId and status required' }, { status: 400 });
     }
 
-    const validStatuses = ['INITIATED', 'HASHED', 'MULTISIG_PENDING', 'CLEARED', 'SETTLED', 'FAILED', 'REVERSED'];
+    const validStatuses = ['INITIATED', 'HASHED', 'MULTISIG_PENDING', 'CLEARED', 'SETTLED', 'FAILED', 'REVERSED', 'REJECTED'];
     if (!validStatuses.includes(status)) {
       return NextResponse.json({ error: 'Invalid status' }, { status: 400 });
     }
@@ -37,6 +37,45 @@ export async function PATCH(req: NextRequest) {
       return p.transaction.findUnique({ where: { id: transactionId }, include: { sourceAccount: true } });
     });
     if (!tx) return NextResponse.json({ error: 'Transaction not found' }, { status: 404 });
+
+    if (tx.status === 'PENDING_REVIEW') {
+      if (status !== 'REJECTED') {
+        return NextResponse.json(
+          { error: 'Wire requests cannot be marked settled without an external payment processor.' },
+          { status: 409 }
+        );
+      }
+
+      const reason = typeof failureReason === 'string' && failureReason.trim()
+        ? failureReason.trim().slice(0, 500)
+        : 'Rejected during review';
+      const rejected = await prisma.$transaction(async db => {
+        const result = await db.transaction.updateMany({
+          where: { id: transactionId, status: 'PENDING_REVIEW' },
+          data: { status: 'REJECTED', failureReason: reason },
+        });
+        if (result.count === 0) return false;
+
+        await db.notification.create({
+          data: {
+            userId: tx.initiatedById,
+            title: 'Wire transfer request rejected',
+            message: `Your wire transfer request was rejected during review: ${reason}. No funds were moved.`,
+            type: 'INFO',
+          },
+        });
+        return true;
+      });
+
+      if (!rejected) {
+        return NextResponse.json({ error: 'This wire request has already been reviewed.' }, { status: 409 });
+      }
+      return NextResponse.json({ success: true, status: 'REJECTED' });
+    }
+
+    if (status === 'REJECTED') {
+      return NextResponse.json({ error: 'Only pending wire requests can be rejected.' }, { status: 400 });
+    }
 
     // Exact amounts, 2 decimals preserved, with the real source currency.
     const exactAmount = formatExactAmount(Number(tx.sourceAmount), tx.sourceCurrency);
