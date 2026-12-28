@@ -64,6 +64,7 @@ export interface ExchangeRatePair {
   rate: number;
   bid: number;
   ask: number;
+  updatedAt?: string;
 }
 
 export interface ApiResponse<T> {

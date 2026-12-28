@@ -344,6 +344,10 @@ export default function DashboardPage() {
       : Number.isFinite(Number(inverseFxRate)) && Number(inverseFxRate) > 0
         ? 1 / Number(inverseFxRate)
         : null;
+  const selectedFxQuote = rates[`${fxBase}/${fxQuote}`] || rates[`${fxQuote}/${fxBase}`];
+  const fxUpdatedAt = selectedFxQuote?.updatedAt ? new Date(selectedFxQuote.updatedAt) : null;
+  const fxTimestampValid = fxUpdatedAt !== null && Number.isFinite(fxUpdatedAt.getTime());
+  const fxIsStale = fxTimestampValid && Date.now() - fxUpdatedAt.getTime() > 24 * 60 * 60 * 1000;
   const parsedFxAmount = Number(fxAmount);
   const fxEstimate = fxRate !== null && Number.isFinite(parsedFxAmount) && parsedFxAmount >= 0
     ? parsedFxAmount * fxRate
@@ -2188,6 +2192,12 @@ export default function DashboardPage() {
                     {fxEstimate !== null && fxRate !== null ? formatAmount(fxEstimate, fxQuote) : 'Quote unavailable'}
                   </p>
                   {fxRate !== null && <p className="text-[10px] text-gray-500">1 {fxBase} = {fxRate.toFixed(6)} {fxQuote}</p>}
+                  {fxBase !== fxQuote && (
+                    <p className="mt-1 text-[10px] text-gray-500">
+                      {fxTimestampValid ? `Rate updated ${fxUpdatedAt?.toLocaleString()}.` : 'Rate update time unavailable.'}
+                      {fxIsStale && <span className="ml-1 font-semibold text-amber-300">This quote is older than 24 hours.</span>}
+                    </p>
+                  )}
                 </div>
               </div>
             ) : (
@@ -2198,7 +2208,7 @@ export default function DashboardPage() {
             {Object.entries(rates).length > 0 ? Object.entries(rates).map(([pair, rate]) => (
               <div key={pair} className="flex items-center justify-between py-3 px-3 rounded-xl hover:bg-bybit-elevated transition-colors">
                 <div className="flex items-center gap-2"><Globe size={14} className="text-bybit-yellow" /><span className="text-sm font-medium text-white">{pair}</span></div>
-                <div className="text-right"><p className="text-sm font-semibold text-white">{Number(rate.rate).toFixed(4)}</p><p className="text-[10px] text-gray-500">Bid: {Number(rate.bid).toFixed(4)} / Ask: {Number(rate.ask).toFixed(4)}</p></div>
+                <div className="text-right"><p className="text-sm font-semibold text-white">{Number(rate.rate).toFixed(4)}</p><p className="text-[10px] text-gray-500">Bid: {Number(rate.bid).toFixed(4)} / Ask: {Number(rate.ask).toFixed(4)}</p><p className="text-[9px] text-gray-600">{rate.updatedAt ? `Updated ${new Date(rate.updatedAt).toLocaleString()}` : 'Update time unavailable'}</p></div>
               </div>
             )) : <p className="rounded-xl bg-bybit-elevated/50 border border-bybit-border p-4 text-sm text-gray-400">Exchange-rate data is currently unavailable. Try again later.</p>}
           </div>
