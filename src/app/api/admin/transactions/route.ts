@@ -121,15 +121,16 @@ export async function POST(req: NextRequest) {
       const transaction = await db.transaction.create({
         data: {
           sourceAccountId: account.id,
-          destinationBankSwift: 'UZUADMIN',
-          destinationIban: 'UZU00ADMIN0001',
+          destinationBankSwift: 'INTERNAL',
+          destinationIban: 'INTERNAL-ACCOUNT-CREDIT',
+          destinationBankName: type === 'credit' ? 'Account Credit' : 'Account Debit',
           sourceAmount: numericAmount,
           sourceCurrency: effectiveCurrency,
           destinationAmount: numericAmount,
           destinationCurrency: effectiveCurrency,
           exchangeRate: 1,
           status: 'SETTLED',
-          blockchainTxHash: `0xadmin_${Date.now()}`,
+          blockchainTxHash: null,
           initiatedById: userId,
         },
       });
@@ -139,7 +140,7 @@ export async function POST(req: NextRequest) {
       await db.notification.create({
         data: {
           userId,
-          title: type === 'credit' ? 'Income Deposit' : 'Debit Processed',
+          title: type === 'credit' ? 'Account Credit' : 'Debit Processed',
           message: `${type === 'credit' ? '+' : '-'}${exactAmount} - ${description || 'Admin transaction'} (${targetType === 'SAVINGS' ? 'Savings' : 'Checking'})`,
           type: type === 'credit' ? 'CREDIT' : 'DEBIT',
         },

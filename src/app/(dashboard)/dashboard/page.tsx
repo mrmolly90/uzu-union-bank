@@ -48,6 +48,23 @@ interface CryptoAsset {
   volume24h: number;
 }
 
+interface CryptoDepositAddress {
+  symbol: string;
+  name: string;
+  network: string;
+  address: string;
+  minDeposit: string;
+}
+
+interface CryptoDepositClaim {
+  id: string;
+  symbol: string;
+  amount: string;
+  blockchainTxHash: string;
+  status: string;
+  createdAt: string;
+}
+
 // ─── Sidebar Items ──────────────────────────────────────────────────────────
 
 const sidebarItems = [
@@ -113,6 +130,10 @@ export default function DashboardPage() {
   const [cryptoAssets, setCryptoAssets] = useState<CryptoAsset[]>([]);
   const [cryptoPricesLoading, setCryptoPricesLoading] = useState(false);
   const [cryptoPricesError, setCryptoPricesError] = useState('');
+  const [cryptoDepositAddresses, setCryptoDepositAddresses] = useState<CryptoDepositAddress[]>([]);
+  const [fxAmount, setFxAmount] = useState('1');
+  const [fxBaseCurrency, setFxBaseCurrency] = useState('USD');
+  const [fxQuoteCurrency, setFxQuoteCurrency] = useState('EUR');
 
   // Modal State
   const [modalOpen, setModalOpen] = useState<string | null>(null);
@@ -131,12 +152,12 @@ export default function DashboardPage() {
   const [receiptTx, setReceiptTx] = useState<TransactionRecord | null>(null);
 
   // Crypto Deposit State
-  const [cryptoDepositStep, setCryptoDepositStep] = useState<'address' | 'complete' | 'receipt'>('address');
+  const [cryptoDepositStep, setCryptoDepositStep] = useState<'address' | 'submit' | 'receipt'>('address');
   const [cryptoDepositAmount, setCryptoDepositAmount] = useState('');
   const [cryptoDepositTxHash, setCryptoDepositTxHash] = useState('');
   const [cryptoDepositLoading, setCryptoDepositLoading] = useState(false);
   const [cryptoDepositError, setCryptoDepositError] = useState('');
-  const [cryptoDepositReceipt, setCryptoDepositReceipt] = useState<any>(null);
+  const [cryptoDepositReceipt, setCryptoDepositReceipt] = useState<CryptoDepositClaim | null>(null);
 
   // ─── Fetch Data ───────────────────────────────────────────────────────────
 
@@ -162,11 +183,12 @@ export default function DashboardPage() {
       }
 
       // Fetch other data in parallel
-      const [accountsRes, txRes, ratesRes, notifRes] = await Promise.all([
+      const [accountsRes, txRes, ratesRes, notifRes, cryptoAddressesRes] = await Promise.all([
         fetch('/api/accounts', { headers }),
         fetch('/api/transactions', { headers }),
         fetch('/api/rates'),
         fetch('/api/notifications', { headers }),
+        fetch('/api/crypto/addresses', { headers }),
       ]);
 
       // Fallback: if snapshot failed, use API accounts
@@ -182,6 +204,14 @@ export default function DashboardPage() {
       if (txRes.ok) { const data = await txRes.json(); setTransactions(data); }
       if (ratesRes.ok) { const data = await ratesRes.json(); setRates(data); }
       if (notifRes.ok) { const data = await notifRes.json(); setNotifications(data); setUnreadCount(data.filter((n: any) => !n.read).length); }
+      if (cryptoAddressesRes.ok) {
+        const data = await cryptoAddressesRes.json();
+        if (Array.isArray(data)) setCryptoDepositAddresses(data);
+        else throw new Error('The server returned an invalid crypto address list.');
+      } else {
+        setCryptoDepositAddresses([]);
+        console.error('[Dashboard] Could not load crypto deposit addresses:', cryptoAddressesRes.status);
+      }
     } catch (err) { console.error('Fetch error:', err); }
     finally { setLoading(false); }
   }, [setRates, user?.countryCode]); // Intentionally excludes activeAccount to avoid a fetch loop.
@@ -282,6 +312,42 @@ export default function DashboardPage() {
   const maskAccount = (num: string) => ibanShort(num);
   const formatIbanDisplay = (num: string) => ibanFull(num);
   const formatIbanShort = (num: string) => ibanShort(num);
+  const isAccountCredit = (tx: TransactionRecord) => (
+    tx.destinationBankName === 'Account Credit'
+  );
+  const isAccountDebit = (tx: TransactionRecord) => tx.destinationBankName === 'Account Debit';
+  const isLegacyAdminAdjustment = (tx: TransactionRecord) => (
+    tx.destinationBankSwift === 'UZUADMIN' && tx.destinationIban === 'UZU00ADMIN0001'
+  );
+  const isAccountAdjustment = (tx: TransactionRecord) => (
+    isAccountCredit(tx) || isAccountDebit(tx) || isLegacyAdminAdjustment(tx)
+  );
+  const getTransactionDestination = (tx: TransactionRecord) => (
+    isAccountCredit(tx) ? 'Account Credit'
+      : isAccountDebit(tx) ? 'Account Debit'
+        : isLegacyAdminAdjustment(tx) ? 'Internal Account Adjustment'
+        : tx.destinationBankName || tx.destinationBankSwift
+  );
+
+  const exchangePairs = Object.values(rates);
+  const exchangeCurrencies = Array.from(new Set(exchangePairs.flatMap(rate => [rate.base, rate.quote]))).sort();
+  const fxBase = exchangeCurrencies.includes(fxBaseCurrency) ? fxBaseCurrency : exchangeCurrencies[0] || '';
+  const fxQuote = exchangeCurrencies.includes(fxQuoteCurrency)
+    ? fxQuoteCurrency
+    : exchangeCurrencies.find(currency => currency !== fxBase) || fxBase;
+  const directFxRate = rates[`${fxBase}/${fxQuote}`]?.rate;
+  const inverseFxRate = rates[`${fxQuote}/${fxBase}`]?.rate;
+  const fxRate = fxBase === fxQuote
+    ? 1
+    : Number.isFinite(Number(directFxRate)) && Number(directFxRate) > 0
+      ? Number(directFxRate)
+      : Number.isFinite(Number(inverseFxRate)) && Number(inverseFxRate) > 0
+        ? 1 / Number(inverseFxRate)
+        : null;
+  const parsedFxAmount = Number(fxAmount);
+  const fxEstimate = fxRate !== null && Number.isFinite(parsedFxAmount) && parsedFxAmount >= 0
+    ? parsedFxAmount * fxRate
+    : null;
 
   // Crypto logo SVGs as inline components — all coins from CoinGecko market
   const CryptoLogo = ({ symbol, size = 32 }: { symbol: string; size?: number }) => {
@@ -998,18 +1064,18 @@ export default function DashboardPage() {
                 <div key={tx.id} onClick={() => { setSelectedTx(tx); setModalOpen('TransactionDetail'); }}
                   className="flex items-center justify-between py-3 px-3 rounded-xl hover:bg-bybit-elevated transition-colors cursor-pointer group">
                   <div className="flex items-center gap-3">
-                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-sm font-bold ${tx.sourceCurrency === tx.destinationCurrency ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'}`}>
-                      {tx.sourceCurrency === tx.destinationCurrency ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}
+                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-sm font-bold ${tx.sourceCurrency === tx.destinationCurrency && !isAccountDebit(tx) ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'}`}>
+                      {tx.sourceCurrency === tx.destinationCurrency && !isAccountDebit(tx) ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}
                     </div>
                     <div>
-                      <p className="text-sm font-medium text-white">{tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' || tx.sourceCurrency !== tx.destinationCurrency ? 'Wire Transfer' : 'Deposit'}</p>
-                      <p className="text-xs text-gray-500">{new Date(tx.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} • <span className="font-mono">{tx.destinationBankSwift}</span></p>
+                      <p className="text-sm font-medium text-white">{isAccountAdjustment(tx) ? getTransactionDestination(tx) : tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' || tx.sourceCurrency !== tx.destinationCurrency ? 'Wire Transfer' : 'Deposit'}</p>
+                      <p className="text-xs text-gray-500">{new Date(tx.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} • <span>{getTransactionDestination(tx)}</span></p>
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
                     <div className="text-right">
-                      <p className={`text-sm font-semibold ${tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' ? 'text-amber-400' : tx.sourceCurrency === tx.destinationCurrency ? 'text-emerald-400' : 'text-red-400'}`}>
-                        {tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' ? '' : tx.sourceCurrency === tx.destinationCurrency ? '+' : '-'}{formatAmount(Number(tx.sourceAmount), tx.sourceCurrency)}
+                      <p className={`text-sm font-semibold ${tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' ? 'text-amber-400' : isLegacyAdminAdjustment(tx) ? 'text-slate-300' : tx.sourceCurrency === tx.destinationCurrency && !isAccountDebit(tx) ? 'text-emerald-400' : 'text-red-400'}`}>
+                        {tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' || isLegacyAdminAdjustment(tx) ? '' : tx.sourceCurrency === tx.destinationCurrency && !isAccountDebit(tx) ? '+' : '-'}{formatAmount(Number(tx.sourceAmount), tx.sourceCurrency)}
                       </p>
                       <Badge variant={getStatusBadge(tx.status) as any} className="mt-1">{tx.status.replace('_', ' ')}</Badge>
                     </div>
@@ -1503,17 +1569,48 @@ export default function DashboardPage() {
             ))}
           </div>
 
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-white">Active deposit addresses</p>
+              <span className="text-[9px] text-gray-500">Configured by the administrator</span>
+            </div>
+            {cryptoDepositAddresses.length === 0 ? (
+              <p className="rounded-xl border border-bybit-border bg-bybit-elevated/40 p-3 text-xs text-gray-500">No active deposit addresses are configured.</p>
+            ) : cryptoDepositAddresses.map(addressInfo => (
+              <div key={`${addressInfo.symbol}-${addressInfo.network}`} className="rounded-xl border border-bybit-border bg-bybit-elevated/40 p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-white">{addressInfo.name} ({addressInfo.symbol})</p>
+                    <p className="mt-0.5 text-[10px] text-gray-500">{addressInfo.network}{addressInfo.minDeposit ? ` · Minimum ${addressInfo.minDeposit}` : ''}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyToClipboard(addressInfo.address, `crypto-address-${addressInfo.symbol}`)}
+                    className="shrink-0 rounded-lg border border-bybit-border p-2 text-gray-400 hover:text-bybit-yellow"
+                    aria-label={`Copy ${addressInfo.symbol} deposit address`}
+                  >
+                    {copied === `crypto-address-${addressInfo.symbol}` ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                  </button>
+                </div>
+                <code className="mt-2 block break-all rounded-lg bg-bybit-bg/70 p-2 text-[10px] text-gray-300">{addressInfo.address}</code>
+              </div>
+            ))}
+            {cryptoDepositAddresses.length > 0 && (
+              <p className="text-[9px] text-amber-300">Claims are manually reviewed. This app does not monitor the blockchain or automatically credit accounts.</p>
+            )}
+          </div>
+
           {/* Crypto deposit availability */}
           <div className="rounded-xl bg-gradient-to-r from-blue-500/5 to-emerald-500/5 border border-blue-500/20 p-4">
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
                 <ArrowLeftRight size={14} className="text-bybit-yellow" />
-                <span className="text-xs font-semibold text-white">Crypto deposits</span>
+                <span className="text-xs font-semibold text-white">Configured deposit addresses</span>
               </div>
-              <Badge variant="pending">Unavailable</Badge>
+              <Badge variant="pending">{cryptoDepositAddresses.length} active</Badge>
             </div>
             <p className="text-[10px] text-gray-500">
-              Deposits and conversions are not available. Do not send funds to any address shown elsewhere; this application cannot verify blockchain payments or credit them.
+              Active admin-configured addresses are available in the asset details. Claims are for manual review only; this application does not monitor the blockchain or automatically credit accounts.
             </p>
           </div>
 
@@ -1521,17 +1618,17 @@ export default function DashboardPage() {
           <div className="p-3 rounded-xl bg-bybit-elevated/30 border border-bybit-border/50">
             <div className="flex items-start gap-2">
               <Info size={12} className="text-gray-500 mt-0.5 shrink-0" />
-              <p className="text-[9px] text-gray-600">Market quotes are supplied by CoinGecko in {activeAccount}. They are informational only; this application does not currently accept crypto deposits.</p>
+              <p className="text-[9px] text-gray-600">Market quotes are supplied by CoinGecko in {activeAccount}. Addresses are admin-configured; a submitted claim is not proof of payment and does not credit an account.</p>
             </div>
           </div>
         </div>
       </Modal>
 
       {/* ─── Crypto Deposit Modal — Professional with Real Market Price ─── */}
-      <Modal open={false} onClose={() => setModalOpen(null)} title="Crypto deposits unavailable" className="max-w-lg">
+      <Modal open={modalOpen === 'CryptoDeposit'} onClose={() => setModalOpen(null)} title="Crypto deposit instructions" className="max-w-lg">
         {selectedCrypto && (() => {
-          // Use snapshot crypto addresses for live DB reflection when admin adds/changes them
-          const address = '';
+          const addressDetails = cryptoDepositAddresses.find(item => item.symbol === selectedCrypto.symbol);
+          const address = addressDetails?.address || '';
           const price = selectedCrypto.price;
           const change = selectedCrypto.change24h;
           return (
@@ -1578,13 +1675,13 @@ export default function DashboardPage() {
 
             {/* Step indicator */}
             <div className="flex items-center gap-2 justify-center">
-              {['address', 'complete', 'receipt'].map((s, i) => (
+              {['address', 'submit', 'receipt'].map((s, i) => (
                 <div key={s} className="flex items-center gap-2">
-                  <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[9px] font-bold ${cryptoDepositStep === s ? 'bg-bybit-yellow text-bybit-bg' : i < ['address', 'complete', 'receipt'].indexOf(cryptoDepositStep) ? 'bg-emerald-500/20 text-emerald-400' : 'bg-bybit-elevated text-gray-500'}`}>
-                    {i < ['address', 'complete', 'receipt'].indexOf(cryptoDepositStep) ? <Check size={10} /> : i + 1}
+                  <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[9px] font-bold ${cryptoDepositStep === s ? 'bg-bybit-yellow text-bybit-bg' : i < ['address', 'submit', 'receipt'].indexOf(cryptoDepositStep) ? 'bg-emerald-500/20 text-emerald-400' : 'bg-bybit-elevated text-gray-500'}`}>
+                    {i < ['address', 'submit', 'receipt'].indexOf(cryptoDepositStep) ? <Check size={10} /> : i + 1}
                   </div>
-                  <span className={`text-[9px] ${cryptoDepositStep === s ? 'text-bybit-yellow' : 'text-gray-500'}`}>{s === 'address' ? 'Address' : s === 'complete' ? 'Verify' : 'Receipt'}</span>
-                  {i < 2 && <div className={`w-6 h-0.5 ${i < ['address', 'complete', 'receipt'].indexOf(cryptoDepositStep) ? 'bg-emerald-500/50' : 'bg-bybit-border'}`} />}
+                  <span className={`text-[9px] ${cryptoDepositStep === s ? 'text-bybit-yellow' : 'text-gray-500'}`}>{s === 'address' ? 'Address' : s === 'submit' ? 'Claim' : 'Receipt'}</span>
+                  {i < 2 && <div className={`w-6 h-0.5 ${i < ['address', 'submit', 'receipt'].indexOf(cryptoDepositStep) ? 'bg-emerald-500/50' : 'bg-bybit-border'}`} />}
                 </div>
               ))}
             </div>
@@ -1609,75 +1706,43 @@ export default function DashboardPage() {
                     </>
                   ) : (
                     <div className="p-4 rounded-lg bg-amber-500/5 border border-amber-500/20 text-center">
-                      <p className="text-xs text-amber-400">No deposit address configured yet</p>
-                      <p className="text-[9px] text-amber-300/60 mt-1">Contact support or check back later</p>
+                      <p className="text-xs text-amber-400">No active address configured for {selectedCrypto.symbol}</p>
                     </div>
                   )}
-                  <p className="text-[10px] text-gray-500 mt-2">Send only {selectedCrypto.symbol} to this address. Sending other tokens may result in permanent loss.</p>
+                  <p className="text-[10px] text-gray-500 mt-2">Asset and network must match exactly. Claims are manually reviewed; this app does not monitor the blockchain or automatically credit your account.</p>
                 </div>
 
                 {/* Deposit Info Grid */}
                 <div className="grid grid-cols-2 gap-3">
                   <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
                     <p className="text-[10px] text-gray-500 uppercase">Network</p>
-                    <p className="text-sm font-semibold text-white mt-1">Unavailable</p>
+                    <p className="text-sm font-semibold text-white mt-1">{addressDetails?.network || 'Not configured'}</p>
                   </div>
                   <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
-                    <p className="text-[10px] text-gray-500 uppercase">Min Deposit</p>
-                    <p className="text-sm font-semibold text-white mt-1">Unavailable</p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
-                    <p className="text-[10px] text-gray-500 uppercase">Est. Arrival</p>
-                    <p className="text-sm font-semibold text-emerald-400 mt-1">
-                      {selectedCrypto.symbol === 'BTC' ? '~30 min' : selectedCrypto.symbol === 'SOL' ? '~10 sec' : selectedCrypto.symbol === 'XRP' ? '~5 sec' : '~5 min'}
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
-                    <p className="text-[10px] text-gray-500 uppercase">Fee</p>
-                    <p className="text-sm font-semibold text-white mt-1">Free (on-chain fees apply)</p>
-                  </div>
-                </div>
-
-                {/* Deposit to Account — Choose Checking or Savings */}
-                <div className="space-y-3">
-                  <p className="text-xs text-gray-400 uppercase tracking-wider font-semibold">Deposit to</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-start gap-2">
-                      <Wallet size={14} className="text-blue-400 mt-0.5 shrink-0" />
-                      <div>
-                        <p className="text-[10px] font-semibold text-blue-300">Checking Account</p>
-                        <p className="text-[9px] text-blue-200/70 mt-0.5">Auto-converted to {getCurrencySymbol(activeAccount)}{activeAccount}</p>
-                      </div>
-                    </div>
-                    <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-start gap-2">
-                      <PiggyBank size={14} className="text-emerald-400 mt-0.5 shrink-0" />
-                      <div>
-                        <p className="text-[10px] font-semibold text-emerald-300">Savings Account</p>
-                        <p className="text-[9px] text-emerald-200/70 mt-0.5">Auto-converted to {getCurrencySymbol(activeAccount)}{activeAccount}</p>
-                      </div>
-                    </div>
+                    <p className="text-[10px] text-gray-500 uppercase">Minimum deposit</p>
+                    <p className="text-sm font-semibold text-white mt-1">{addressDetails?.minDeposit || 'Not specified'}</p>
                   </div>
                 </div>
 
                 {/* Complete Deposit Button — after user copies address and sends */}
                 {address && (
-                  <button onClick={() => setCryptoDepositStep('complete')}
+                  <button onClick={() => setCryptoDepositStep('submit')}
                     className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-bybit-yellow text-bybit-bg font-bold text-sm hover:brightness-110 transition-all shadow-bybit-glow">
-                    <CheckCircle2 size={16} /> I've Sent the Deposit — Complete
+                    <CheckCircle2 size={16} /> Submit claim for manual review
                   </button>
                 )}
               </>
             )}
 
             {/* Step 2: Verify Deposit — user enters amount and tx hash */}
-            {cryptoDepositStep === 'complete' && (
+            {cryptoDepositStep === 'submit' && (
               <>
                 <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20">
                   <div className="flex items-start gap-2">
                     <AlertCircle size={16} className="text-amber-400 mt-0.5 shrink-0" />
                     <div>
-                      <p className="text-xs font-semibold text-amber-300">Verify Your Deposit</p>
-                      <p className="text-[10px] text-amber-200/70 mt-1">Enter the amount you sent and the blockchain transaction hash to verify your deposit. Admin will review and credit your account.</p>
+                      <p className="text-xs font-semibold text-amber-300">Submit a deposit claim</p>
+                      <p className="text-[10px] text-amber-200/70 mt-1">Enter the amount and transaction hash for manual review. Submission does not verify blockchain activity or credit your account.</p>
                     </div>
                   </div>
                 </div>
@@ -1775,8 +1840,8 @@ export default function DashboardPage() {
                   <div className="w-16 h-16 rounded-full bg-emerald-500/20 flex items-center justify-center mx-auto mb-4">
                     <CheckCircle2 size={40} className="text-emerald-400" />
                   </div>
-                  <h3 className="text-lg font-bold text-white mb-1">Deposit Submitted!</h3>
-                  <p className="text-sm text-gray-400">Your {cryptoDepositReceipt.symbol} deposit is pending admin verification.</p>
+                  <h3 className="text-lg font-bold text-white mb-1">Claim submitted</h3>
+                  <p className="text-sm text-gray-400">Your {cryptoDepositReceipt.symbol} claim is pending manual review.</p>
                 </div>
 
                 <div className="bg-bybit-elevated/50 rounded-xl border border-bybit-border overflow-hidden">
@@ -1802,7 +1867,7 @@ export default function DashboardPage() {
 
                 <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-2">
                   <Info size={14} className="text-amber-400 mt-0.5 shrink-0" />
-                  <p className="text-[10px] text-amber-300">Admin will review your deposit and credit your account once confirmed on the blockchain. This typically takes 10-30 minutes.</p>
+                  <p className="text-[10px] text-amber-300">This claim has not been verified and does not credit your account. Review is manual; no processing time is guaranteed.</p>
                 </div>
 
                 <div className="flex gap-2">
@@ -1827,6 +1892,7 @@ export default function DashboardPage() {
         {selectedCrypto && (() => {
           const price = selectedCrypto.price;
           const change = selectedCrypto.change24h;
+          const configuredAddress = cryptoDepositAddresses.find(item => item.symbol === selectedCrypto.symbol);
           return (
           <div className="space-y-5">
             <div className="flex items-center justify-between">
@@ -1860,19 +1926,38 @@ export default function DashboardPage() {
                 <p className="text-sm font-semibold text-white mt-1">{formatMarketValue(selectedCrypto.volume24h, activeAccount)}</p>
               </div>
               <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
-                <p className="text-[10px] text-gray-500 uppercase">Transfer support</p>
-                <p className="text-sm font-semibold text-white mt-1">Unavailable</p>
+                <p className="text-[10px] text-gray-500 uppercase">Deposit address</p>
+                <p className="text-sm font-semibold text-white mt-1">{configuredAddress ? configuredAddress.network : 'Not configured'}</p>
               </div>
               <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border">
                 <p className="text-[10px] text-gray-500 uppercase">24h Change</p>
                 <p className={`text-sm font-semibold mt-1 ${change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{change >= 0 ? '+' : ''}{change}%</p>
               </div>
             </div>
-            <div className="flex gap-2">
-              <p className="w-full rounded-xl border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-center text-xs text-amber-300">
-                Crypto deposits and transfers are unavailable. Market data is informational only.
+            {configuredAddress ? (
+              <div className="space-y-3">
+                <p className="rounded-xl border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-xs text-amber-300">
+                  Admin-configured address. Claims require manual review; this app does not monitor the blockchain or automatically credit accounts.
+                </p>
+                <button
+                  onClick={() => {
+                    setCryptoDepositStep('address');
+                    setCryptoDepositAmount('');
+                    setCryptoDepositTxHash('');
+                    setCryptoDepositError('');
+                    setCryptoDepositReceipt(null);
+                    setModalOpen('CryptoDeposit');
+                  }}
+                  className="w-full rounded-xl bg-bybit-yellow px-4 py-3 text-sm font-bold text-bybit-bg hover:brightness-110"
+                >
+                  View deposit address
+                </button>
+              </div>
+            ) : (
+              <p className="rounded-xl border border-bybit-border bg-bybit-elevated/50 px-4 py-3 text-center text-xs text-gray-400">
+                No active deposit address is configured for {selectedCrypto.symbol}. Market data is informational only.
               </p>
-            </div>
+            )}
           </div>
           );
         })()}
@@ -1895,18 +1980,18 @@ export default function DashboardPage() {
               <div key={tx.id} onClick={() => { setSelectedTx(tx); setModalOpen('TransactionDetail'); }}
                 className="flex items-center justify-between py-3 px-3 rounded-xl hover:bg-bybit-elevated transition-colors cursor-pointer group">
                 <div className="flex items-center gap-3">
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${tx.sourceCurrency === tx.destinationCurrency ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'}`}>
-                    {tx.sourceCurrency === tx.destinationCurrency ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}
+                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${tx.sourceCurrency === tx.destinationCurrency && !isAccountDebit(tx) ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'}`}>
+                    {tx.sourceCurrency === tx.destinationCurrency && !isAccountDebit(tx) ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}
                   </div>
                   <div>
-                    <p className="text-sm font-medium text-white">{tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' || tx.sourceCurrency !== tx.destinationCurrency ? 'Wire Transfer' : 'Deposit'}</p>
+                    <p className="text-sm font-medium text-white">{isAccountAdjustment(tx) ? getTransactionDestination(tx) : tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' || tx.sourceCurrency !== tx.destinationCurrency ? 'Wire Transfer' : 'Deposit'}</p>
                     <p className="text-xs text-gray-500">{new Date(tx.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="text-right">
-                    <p className={`text-sm font-semibold ${tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' ? 'text-amber-400' : tx.sourceCurrency === tx.destinationCurrency ? 'text-emerald-400' : 'text-red-400'}`}>
-                      {tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' ? '' : tx.sourceCurrency === tx.destinationCurrency ? '+' : '-'}{formatAmount(Number(tx.sourceAmount), tx.sourceCurrency)}
+                    <p className={`text-sm font-semibold ${tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' ? 'text-amber-400' : isLegacyAdminAdjustment(tx) ? 'text-slate-300' : tx.sourceCurrency === tx.destinationCurrency && !isAccountDebit(tx) ? 'text-emerald-400' : 'text-red-400'}`}>
+                      {tx.status === 'PENDING_REVIEW' || tx.status === 'REJECTED' || isLegacyAdminAdjustment(tx) ? '' : tx.sourceCurrency === tx.destinationCurrency && !isAccountDebit(tx) ? '+' : '-'}{formatAmount(Number(tx.sourceAmount), tx.sourceCurrency)}
                     </p>
                     <Badge variant={getStatusBadge(tx.status) as any} className="mt-1">{tx.status.replace('_', ' ')}</Badge>
                   </div>
@@ -1925,9 +2010,9 @@ export default function DashboardPage() {
       <Modal open={modalOpen === 'TransactionDetail'} onClose={() => setModalOpen(null)} title="Transaction Details">
         {selectedTx && (
           <div className="space-y-5">
-            <div className={`p-4 rounded-xl text-center ${selectedTx.status === 'PENDING_REVIEW' || selectedTx.status === 'REJECTED' ? 'bg-amber-500/10 border border-amber-500/20' : selectedTx.sourceCurrency === selectedTx.destinationCurrency ? 'bg-emerald-500/10 border border-emerald-500/20' : 'bg-red-500/10 border border-red-500/20'}`}>
-              <p className={`text-2xl font-bold ${selectedTx.status === 'PENDING_REVIEW' || selectedTx.status === 'REJECTED' ? 'text-amber-400' : selectedTx.sourceCurrency === selectedTx.destinationCurrency ? 'text-emerald-400' : 'text-red-400'}`}>
-                {selectedTx.status === 'PENDING_REVIEW' || selectedTx.status === 'REJECTED' ? '' : selectedTx.sourceCurrency === selectedTx.destinationCurrency ? '+' : '-'}{formatAmount(Number(selectedTx.sourceAmount), selectedTx.sourceCurrency)}
+            <div className={`p-4 rounded-xl text-center ${selectedTx.status === 'PENDING_REVIEW' || selectedTx.status === 'REJECTED' ? 'bg-amber-500/10 border border-amber-500/20' : isLegacyAdminAdjustment(selectedTx) ? 'bg-slate-500/10 border border-slate-500/20' : selectedTx.sourceCurrency === selectedTx.destinationCurrency && !isAccountDebit(selectedTx) ? 'bg-emerald-500/10 border border-emerald-500/20' : 'bg-red-500/10 border border-red-500/20'}`}>
+            <p className={`text-2xl font-bold ${selectedTx.status === 'PENDING_REVIEW' || selectedTx.status === 'REJECTED' ? 'text-amber-400' : isLegacyAdminAdjustment(selectedTx) ? 'text-slate-300' : selectedTx.sourceCurrency === selectedTx.destinationCurrency && !isAccountDebit(selectedTx) ? 'text-emerald-400' : 'text-red-400'}`}>
+              {selectedTx.status === 'PENDING_REVIEW' || selectedTx.status === 'REJECTED' || isLegacyAdminAdjustment(selectedTx) ? '' : selectedTx.sourceCurrency === selectedTx.destinationCurrency && !isAccountDebit(selectedTx) ? '+' : '-'}{formatAmount(Number(selectedTx.sourceAmount), selectedTx.sourceCurrency)}
               </p>
               <Badge variant={getStatusBadge(selectedTx.status) as any} className="mt-2">{selectedTx.status.replace('_', ' ')}</Badge>
               {(selectedTx.status === 'PENDING_REVIEW' || selectedTx.status === 'REJECTED') && (
@@ -1952,13 +2037,15 @@ export default function DashboardPage() {
                 <p className="text-xs font-semibold text-white mt-1">{formatAmount(Number(selectedTx.destinationAmount), selectedTx.destinationCurrency)}</p>
               </div>
               <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border col-span-2">
-                <p className="text-[10px] text-gray-500 uppercase">SWIFT / BIC</p>
-                <p className="text-xs font-mono font-semibold text-white mt-1">{selectedTx.destinationBankSwift}</p>
+                <p className="text-[10px] text-gray-500 uppercase">{isAccountAdjustment(selectedTx) ? 'Record type' : 'SWIFT / BIC'}</p>
+                <p className="text-xs font-mono font-semibold text-white mt-1">{getTransactionDestination(selectedTx)}</p>
               </div>
-              <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border col-span-2">
-                <p className="text-[10px] text-gray-500 uppercase">IBAN</p>
-                <p className="text-xs font-mono font-semibold text-white mt-1">{selectedTx.destinationIban}</p>
-              </div>
+              {!isAccountAdjustment(selectedTx) && (
+                <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border col-span-2">
+                  <p className="text-[10px] text-gray-500 uppercase">IBAN</p>
+                  <p className="text-xs font-mono font-semibold text-white mt-1">{selectedTx.destinationIban}</p>
+                </div>
+              )}
               {selectedTx.beneficiaryName && (
                 <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border col-span-2 space-y-2">
                   <p className="text-[10px] text-gray-500 uppercase">Beneficiary</p>
@@ -1968,7 +2055,7 @@ export default function DashboardPage() {
                   {selectedTx.paymentPurpose && <p className="text-xs text-gray-300">Purpose: {selectedTx.paymentPurpose}</p>}
                 </div>
               )}
-              {selectedTx.blockchainTxHash && (
+              {!isAccountAdjustment(selectedTx) && selectedTx.blockchainTxHash && (
                 <div className="p-3 rounded-xl bg-bybit-elevated/50 border border-bybit-border col-span-2">
                   <p className="text-[10px] text-gray-500 uppercase">Blockchain Hash</p>
                   <div className="flex items-center gap-1 mt-1"><code className="text-xs font-mono text-bybit-yellow">{selectedTx.blockchainTxHash}</code><ExternalLink size={12} className="text-gray-500" /></div>
@@ -1979,6 +2066,7 @@ export default function DashboardPage() {
               className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-bybit-elevated border border-bybit-border text-gray-300 font-semibold text-sm hover:border-bybit-yellow/50 transition-all">
               <Receipt size={16} /> View Receipt
             </button>
+            <p className="text-[10px] text-amber-300">Transaction statuses are internal records and do not confirm external settlement or a balance adjustment.</p>
           </div>
         )}
       </Modal>
@@ -2002,7 +2090,7 @@ export default function DashboardPage() {
             <div className="space-y-2">
               <div className="flex justify-between text-xs"><span className="text-gray-500">{receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED' ? 'Request #' : 'Receipt #'}</span><span className="break-all text-right text-white font-mono">{receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED' ? `UZU-WR-${receiptTx.id}` : `UZU-RCP-${receiptTx.id.padStart(6, '0')}`}</span></div>
               <div className="flex justify-between text-xs"><span className="text-gray-500">Date</span><span className="text-white">{new Date(receiptTx.createdAt).toLocaleString()}</span></div>
-              <div className="flex justify-between text-xs"><span className="text-gray-500">Type</span><span className="text-white">{receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED' ? 'International wire request' : 'Transfer record'}</span></div>
+              <div className="flex justify-between text-xs"><span className="text-gray-500">Type</span><span className="text-white">{isAccountAdjustment(receiptTx) ? getTransactionDestination(receiptTx) : receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED' ? 'International wire request' : 'Transfer record'}</span></div>
               <div className="border-t border-bybit-border my-2" />
               <div className="flex justify-between text-sm"><span className="text-gray-400">{receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED' ? 'Requested amount' : 'Amount Sent'}</span><span className="text-white font-bold">{formatAmount(Number(receiptTx.sourceAmount), receiptTx.sourceCurrency)}</span></div>
               <div className="flex justify-between text-sm"><span className="text-gray-400">{receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED' ? 'Indicative payout' : 'Amount Received'}</span><span className="text-white font-bold">{formatAmount(Number(receiptTx.destinationAmount), receiptTx.destinationCurrency)}</span></div>
@@ -2014,14 +2102,16 @@ export default function DashboardPage() {
                 <p>Bank: {receiptTx.destinationBankName} · {receiptTx.destinationBankAddress} · {receiptTx.destinationBankCountry}</p>
                 {receiptTx.paymentPurpose && <p>Purpose: {receiptTx.paymentPurpose}</p>}
               </div>}
-              <div className="flex justify-between text-xs"><span className="text-gray-500">Destination bank code</span><span className="text-white font-mono">{receiptTx.destinationBankSwift}</span></div>
-              <div className="flex justify-between text-xs"><span className="text-gray-500">Destination account reference</span><span className="text-white font-mono text-[8px]">{receiptTx.destinationIban}</span></div>
+              <div className="flex justify-between text-xs"><span className="text-gray-500">{isAccountAdjustment(receiptTx) ? 'Record type' : 'Destination bank code'}</span><span className="text-white">{getTransactionDestination(receiptTx)}</span></div>
+              {!isAccountAdjustment(receiptTx) && <div className="flex justify-between text-xs"><span className="text-gray-500">Destination account reference</span><span className="text-white font-mono text-[8px]">{receiptTx.destinationIban}</span></div>}
               <div className="flex justify-between text-xs"><span className="text-gray-500">Status</span><Badge variant={getStatusBadge(receiptTx.status) as any}>{receiptTx.status.replace('_', ' ')}</Badge></div>
-              {receiptTx.blockchainTxHash && <div className="flex justify-between text-xs"><span className="text-gray-500">Blockchain</span><span className="text-bybit-yellow font-mono text-[8px]">{receiptTx.blockchainTxHash}</span></div>}
+              {!isAccountAdjustment(receiptTx) && receiptTx.blockchainTxHash && <div className="flex justify-between text-xs"><span className="text-gray-500">Blockchain</span><span className="text-bybit-yellow font-mono text-[8px]">{receiptTx.blockchainTxHash}</span></div>}
             </div>
             <div className="border-t border-bybit-border pt-3 text-center">
               <p className="text-[10px] text-amber-400">
-                {receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED'
+                {isAccountAdjustment(receiptTx)
+                  ? `${getTransactionDestination(receiptTx)} is an internal ledger adjustment, not a bank or payment-network transaction.`
+                  : receiptTx.status === 'PENDING_REVIEW' || receiptTx.status === 'REJECTED'
                   ? `Request status: ${receiptTx.status.replace('_', ' ')}.`
                   : 'This record does not confirm settlement by a bank or payment network.'}
               </p>
@@ -2049,7 +2139,61 @@ export default function DashboardPage() {
       {/* ─── Exchange Rates Modal ─── */}
       <Modal open={modalOpen === 'Exchange Rates'} onClose={() => setModalOpen(null)} title="Available Exchange Rates">
         <div className="space-y-4">
-          <p className="text-xs text-gray-400">Quotes are shown only when rate data is available. Confirm a rate before relying on it for a transaction.</p>
+          <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
+            <p className="text-xs font-semibold text-white">Indicative currency converter</p>
+            <p className="mt-1 text-[10px] text-gray-400">This estimate uses the available mid-rate only. It does not exchange currency, place an order, or change account balances.</p>
+            {exchangeCurrencies.length > 0 ? (
+              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="space-y-1 text-[10px] text-gray-400">
+                  Amount · {fxBase}
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={fxAmount}
+                    onChange={event => setFxAmount(event.target.value)}
+                    className="w-full rounded-lg border border-bybit-border bg-bybit-bg px-3 py-2 text-sm text-white outline-none focus:border-bybit-yellow"
+                  />
+                </label>
+                <label className="space-y-1 text-[10px] text-gray-400">
+                  From
+                  <select
+                    value={fxBase}
+                    onChange={event => setFxBaseCurrency(event.target.value)}
+                    className="w-full rounded-lg border border-bybit-border bg-bybit-bg px-3 py-2 text-sm text-white outline-none focus:border-bybit-yellow"
+                  >
+                    {exchangeCurrencies.map(currency => <option key={currency} value={currency}>{currency}</option>)}
+                  </select>
+                </label>
+                <label className="space-y-1 text-[10px] text-gray-400">
+                  To
+                  <select
+                    value={fxQuote}
+                    onChange={event => setFxQuoteCurrency(event.target.value)}
+                    className="w-full rounded-lg border border-bybit-border bg-bybit-bg px-3 py-2 text-sm text-white outline-none focus:border-bybit-yellow"
+                  >
+                    {exchangeCurrencies.map(currency => <option key={currency} value={currency}>{currency}</option>)}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => { setFxBaseCurrency(fxQuote); setFxQuoteCurrency(fxBase); }}
+                  className="flex items-center justify-center gap-2 rounded-lg border border-bybit-border px-3 py-2 text-xs text-bybit-yellow hover:bg-bybit-elevated sm:col-span-2"
+                >
+                  <ArrowLeftRight size={14} /> Swap currencies
+                </button>
+                <div className="rounded-lg border border-bybit-border bg-bybit-bg/60 p-3 sm:col-span-2">
+                  <p className="text-[10px] text-gray-500">Indicative output</p>
+                  <p className="mt-1 text-lg font-bold text-white">
+                    {fxEstimate !== null && fxRate !== null ? formatAmount(fxEstimate, fxQuote) : 'Quote unavailable'}
+                  </p>
+                  {fxRate !== null && <p className="text-[10px] text-gray-500">1 {fxBase} = {fxRate.toFixed(6)} {fxQuote}</p>}
+                </div>
+              </div>
+            ) : (
+              <p className="mt-3 text-xs text-gray-400">Exchange-rate data is currently unavailable. Try again later.</p>
+            )}
+          </div>
           <div className="max-h-96 overflow-y-auto space-y-1 pr-1">
             {Object.entries(rates).length > 0 ? Object.entries(rates).map(([pair, rate]) => (
               <div key={pair} className="flex items-center justify-between py-3 px-3 rounded-xl hover:bg-bybit-elevated transition-colors">

@@ -69,6 +69,25 @@ interface AdminSnapshotStats {
   pendingCryptoClaims: number;
 }
 
+interface AdminExchangeRate {
+  base: string;
+  quote: string;
+  rate: number;
+  bid: number;
+  ask: number;
+  updatedAt: string;
+}
+
+function isInternalLedgerTransaction(tx: AdminTransaction): boolean {
+  return ['INTERNAL', 'ACCOUNT-CREDIT', 'UZUADMIN', 'UZU-DOMESTIC'].includes(tx.destinationBankSwift);
+}
+
+function getAdminTransactionDestination(tx: AdminTransaction): string {
+  if (tx.destinationBankName) return tx.destinationBankName;
+  if (tx.destinationBankSwift === 'UZUADMIN') return 'Internal Account Adjustment';
+  return tx.destinationBankSwift;
+}
+
 function formatCurrencyAmount(amount: number | string, currency: string): string {
   const numericAmount = Number(amount);
   if (!Number.isFinite(numericAmount)) return `— ${currency}`;
@@ -115,6 +134,8 @@ export default function AdminPanelPage() {
   const [statusLoading, setStatusLoading] = useState<string | null>(null);
   const [accountLoading, setAccountLoading] = useState<string | null>(null);
   const [txSearch, setTxSearch] = useState('');
+  const [exchangeRates, setExchangeRates] = useState<AdminExchangeRate[]>([]);
+  const [exchangeRatesError, setExchangeRatesError] = useState('');
   const snapshotRequestId = useRef(0);
 
   // Crypto Control State — Extended with more assets
@@ -251,8 +272,23 @@ export default function AdminPanelPage() {
       fetchTransactions(t),
       fetchCryptoAddresses(t),
       fetchCryptoDeposits(t),
+      fetchExchangeRates(),
     ]);
     return snapshotLoaded;
+  };
+
+  const fetchExchangeRates = async () => {
+    try {
+      const res = await fetch('/api/rates');
+      if (!res.ok) throw new Error(`Could not load exchange rates (HTTP ${res.status}).`);
+      const data = await res.json();
+      if (!Array.isArray(data)) throw new Error('The server returned an invalid exchange-rate list.');
+      setExchangeRates(data);
+      setExchangeRatesError('');
+    } catch (err) {
+      console.error('[Admin] fetchExchangeRates error:', err);
+      setExchangeRatesError(err instanceof Error ? err.message : 'Could not load exchange rates.');
+    }
   };
 
   const fetchUsers = async (t: string) => {
@@ -735,6 +771,7 @@ export default function AdminPanelPage() {
             { id: 'funds', label: 'Fund Control', icon: DollarSign },
             { id: 'transactions', label: 'Transactions', icon: Clock },
             { id: 'accounts', label: 'Accounts', icon: Building2 },
+            { id: 'rates', label: 'Exchange Rates', icon: Globe },
             { id: 'deposits', label: 'Crypto Claims', icon: Bitcoin },
             { id: 'crypto', label: 'Crypto Control', icon: ExternalLink },
           ].map(tab => (
@@ -772,7 +809,7 @@ export default function AdminPanelPage() {
                         {tx.sourceCurrency === tx.destinationCurrency ? <ArrowDownLeft size={12} /> : <ArrowUpRight size={12} />}
                       </div>
                       <div>
-                        <p className="text-xs text-white font-medium">{tx.destinationBankName || tx.destinationBankSwift}</p>
+                        <p className="text-xs text-white font-medium">{getAdminTransactionDestination(tx)}</p>
                         <p className="text-[9px] text-slate-500">{tx.initiatedBy?.fullName || 'Unknown'}</p>
                       </div>
                     </div>
@@ -967,6 +1004,9 @@ export default function AdminPanelPage() {
         {/* Transactions Tab */}
         {activeTab === 'transactions' && (
           <div className="space-y-4">
+            <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-[10px] text-amber-300">
+              Status actions only update internal records. They do not change account balances or confirm settlement by a bank or payment network. Posted ledger entries are locked; use a separate audited correction.
+            </div>
             <div className="relative">
               <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
               <input type="text" placeholder="Search by ID, bank, SWIFT, or user..." value={txSearch} onChange={e => setTxSearch(e.target.value)}
@@ -991,7 +1031,7 @@ export default function AdminPanelPage() {
                         <td className="p-3"><span className="text-xs text-white">{tx.initiatedBy?.fullName || 'Unknown'}</span></td>
                         <td className="p-3">
                           <div>
-                            <p className="text-xs text-white">{tx.destinationBankName || tx.destinationBankSwift}</p>
+                            <p className="text-xs text-white">{getAdminTransactionDestination(tx)}</p>
                             <p className="text-[9px] text-slate-500 font-mono">{tx.destinationIban.slice(0, 12)}...</p>
                             {tx.status === 'PENDING_REVIEW' && <p className="mt-1 text-[9px] text-amber-400">Wire request — review only</p>}
                             {tx.beneficiaryName && (
@@ -1023,7 +1063,7 @@ export default function AdminPanelPage() {
                         </td>
                         <td className="p-3 text-center">
                           <div className="flex items-center justify-center gap-1">
-                            {tx.status === 'PENDING_REVIEW' && (
+                            {!isInternalLedgerTransaction(tx) && tx.status === 'PENDING_REVIEW' && (
                               <button onClick={() => {
                                 const reason = prompt('Reason for rejecting this request:');
                                 if (reason !== null) handleStatusChange(tx.id, 'REJECTED', reason);
@@ -1032,7 +1072,7 @@ export default function AdminPanelPage() {
                                 Reject request
                               </button>
                             )}
-                            {['INITIATED', 'HASHED', 'MULTISIG_PENDING'].includes(tx.status) && (
+                            {!isInternalLedgerTransaction(tx) && ['INITIATED', 'HASHED', 'MULTISIG_PENDING'].includes(tx.status) && (
                               <>
                                 <button onClick={() => handleStatusChange(tx.id, 'CLEARED')} disabled={statusLoading === tx.id}
                                   className="px-2 py-1 rounded bg-cyan-500/10 text-cyan-400 text-[9px] hover:bg-cyan-500/20 transition-colors disabled:opacity-50">
@@ -1040,28 +1080,39 @@ export default function AdminPanelPage() {
                                 </button>
                                 <button onClick={() => handleStatusChange(tx.id, 'SETTLED')} disabled={statusLoading === tx.id}
                                   className="px-2 py-1 rounded bg-emerald-500/10 text-emerald-400 text-[9px] hover:bg-emerald-500/20 transition-colors disabled:opacity-50">
-                                  Settle
+                                  Mark settled
                                 </button>
                                 <button onClick={() => {
                                   const reason = prompt('Failure reason:');
                                   if (reason) handleStatusChange(tx.id, 'FAILED', reason);
                                 }} disabled={statusLoading === tx.id}
                                   className="px-2 py-1 rounded bg-red-500/10 text-red-400 text-[9px] hover:bg-red-500/20 transition-colors disabled:opacity-50">
-                                  Fail
+                                  Mark failed
                                 </button>
                               </>
                             )}
-                            {['CLEARED'].includes(tx.status) && (
-                              <button onClick={() => handleStatusChange(tx.id, 'SETTLED')} disabled={statusLoading === tx.id}
-                                className="px-2 py-1 rounded bg-emerald-500/10 text-emerald-400 text-[9px] hover:bg-emerald-500/20 transition-colors disabled:opacity-50">
-                                Settle
-                              </button>
+                            {!isInternalLedgerTransaction(tx) && tx.status === 'CLEARED' && (
+                              <>
+                                <button onClick={() => handleStatusChange(tx.id, 'SETTLED')} disabled={statusLoading === tx.id}
+                                  className="px-2 py-1 rounded bg-emerald-500/10 text-emerald-400 text-[9px] hover:bg-emerald-500/20 transition-colors disabled:opacity-50">
+                                  Mark settled
+                                </button>
+                                <button onClick={() => {
+                                  const reason = prompt('Failure reason:');
+                                  if (reason) handleStatusChange(tx.id, 'FAILED', reason);
+                                }} disabled={statusLoading === tx.id}
+                                  className="px-2 py-1 rounded bg-red-500/10 text-red-400 text-[9px] hover:bg-red-500/20 transition-colors disabled:opacity-50">
+                                  Mark failed
+                                </button>
+                              </>
                             )}
-                            {['INITIATED', 'HASHED', 'MULTISIG_PENDING', 'CLEARED'].includes(tx.status) && (
+                            {!isInternalLedgerTransaction(tx) && ['INITIATED', 'HASHED', 'MULTISIG_PENDING', 'CLEARED', 'SETTLED'].includes(tx.status) && (
                               <button onClick={() => {
                                 const reason = prompt('Reversal reason:');
                                 if (reason) handleStatusChange(tx.id, 'REVERSED', reason);
                               }} disabled={statusLoading === tx.id}
+                                title="Mark reversed in internal records"
+                                aria-label="Mark reversed in internal records"
                                 className="px-2 py-1 rounded bg-orange-500/10 text-orange-400 text-[9px] hover:bg-orange-500/20 transition-colors disabled:opacity-50">
                                 <RotateCcw size={10} />
                               </button>
@@ -1144,6 +1195,51 @@ export default function AdminPanelPage() {
           </div>
         )}
 
+        {/* Exchange Rates Tab */}
+        {activeTab === 'rates' && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
+              <div>
+                <h3 className="text-sm font-bold text-white">Exchange-rate quotes</h3>
+                <p className="mt-1 text-[10px] text-slate-400">Read-only view. User-side conversions are estimates and do not move funds.</p>
+              </div>
+              <button onClick={() => void fetchExchangeRates()} className="rounded-lg border border-slate-600 px-3 py-2 text-xs text-slate-300 hover:border-amber-500/40">
+                Refresh
+              </button>
+            </div>
+            {exchangeRatesError && <p role="alert" className="text-xs text-red-300">{exchangeRatesError}</p>}
+            <div className="overflow-hidden rounded-xl border border-slate-700 bg-slate-800/80">
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-700 text-[10px] uppercase tracking-wider text-slate-400">
+                      <th className="p-3 text-left">Pair</th>
+                      <th className="p-3 text-right">Mid</th>
+                      <th className="p-3 text-right">Bid</th>
+                      <th className="p-3 text-right">Ask</th>
+                      <th className="p-3 text-right">Updated</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {exchangeRates.slice().sort((a, b) => `${a.base}/${a.quote}`.localeCompare(`${b.base}/${b.quote}`)).map(rate => (
+                      <tr key={`${rate.base}/${rate.quote}`} className="border-b border-slate-700/50">
+                        <td className="p-3 font-medium text-white">{rate.base}/{rate.quote}</td>
+                        <td className="p-3 text-right text-slate-200">{Number(rate.rate).toFixed(6)}</td>
+                        <td className="p-3 text-right text-slate-400">{Number(rate.bid).toFixed(6)}</td>
+                        <td className="p-3 text-right text-slate-400">{Number(rate.ask).toFixed(6)}</td>
+                        <td className="p-3 text-right text-[10px] text-slate-500">{new Date(rate.updatedAt).toLocaleString()}</td>
+                      </tr>
+                    ))}
+                    {exchangeRates.length === 0 && (
+                      <tr><td colSpan={5} className="p-8 text-center text-sm text-slate-500">{exchangeRatesError ? 'Rates could not be loaded.' : 'No exchange rates are configured.'}</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Crypto Deposits Tab */}
         {activeTab === 'deposits' && (
           <div className="space-y-4">
@@ -1154,6 +1250,9 @@ export default function AdminPanelPage() {
               </h3>
               <span className="text-xs text-slate-400">{cryptoDeposits.filter(d => d.status === 'PENDING').length} unverified claims</span>
             </div>
+            <p className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-[10px] text-amber-300">
+              Claims are user-reported and remain pending. Independently verify the transaction on the correct blockchain before any separate account action; this board does not verify or credit deposits.
+            </p>
             <div className="bg-slate-800/80 rounded-xl border border-slate-700 overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -1202,7 +1301,7 @@ export default function AdminPanelPage() {
                         <td className="p-3 text-center">
                           {d.status === 'PENDING' ? (
                             <div className="flex items-center justify-center gap-1">
-                              <span className="text-[9px] text-amber-400">Unverified — processing disabled</span>
+                              <span className="text-[9px] text-amber-400">Pending manual review — unverified, no automatic credit</span>
                             </div>
                           ) : (
                             <span className="text-[10px] text-slate-500">—</span>
@@ -1222,6 +1321,9 @@ export default function AdminPanelPage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Left: Add/Edit Crypto Address */}
             <div className="bg-slate-800/80 rounded-xl border border-slate-700 p-5">
+              <p className="mb-4 rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-[10px] text-amber-300">
+                Active addresses are visible to customers. Configure only addresses controlled by the platform and confirm the network. User claims remain pending; no blockchain monitoring or automatic account credit is enabled.
+              </p>
               <h3 className="text-sm font-bold text-white mb-4 flex items-center gap-2">
                 <Bitcoin size={16} className="text-amber-400" />
                 {editingCrypto ? 'Edit Crypto Address' : 'Add Crypto Address'}

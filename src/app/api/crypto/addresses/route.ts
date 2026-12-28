@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyAccessToken } from '@/lib/auth';
+import { getPrisma, withDatabaseRetry } from '@/lib/prisma';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,8 +13,18 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid or expired token.' }, { status: 401 });
   }
 
-  return NextResponse.json(
-    { error: 'Crypto deposits are unavailable until on-chain verification is configured.' },
-    { status: 503 }
-  );
+  try {
+    const addresses = await withDatabaseRetry('Crypto Addresses GET', async () => {
+      const prisma = await getPrisma();
+      return prisma.cryptoAddress.findMany({
+        where: { isActive: true },
+        select: { symbol: true, name: true, network: true, address: true, minDeposit: true },
+        orderBy: { symbol: 'asc' },
+      });
+    });
+    return NextResponse.json(addresses);
+  } catch (err) {
+    console.error('[Crypto Addresses GET]', err);
+    return NextResponse.json({ error: 'Could not load crypto deposit addresses.' }, { status: 500 });
+  }
 }

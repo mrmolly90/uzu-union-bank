@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import jwt from 'jsonwebtoken';
 import { getPrisma, withDatabaseRetryIfNull } from '@/lib/prisma';
-import { formatExactAmount } from '@/lib/format';
 import { getJwtSecret } from '@/lib/auth';
 
 function verifyAdmin(req: NextRequest) {
@@ -34,7 +33,7 @@ export async function PATCH(req: NextRequest) {
 
     const tx = await withDatabaseRetryIfNull('Admin Transaction Status', async () => {
       const p = await getPrisma();
-      return p.transaction.findUnique({ where: { id: transactionId }, include: { sourceAccount: true } });
+      return p.transaction.findUnique({ where: { id: transactionId } });
     });
     if (!tx) return NextResponse.json({ error: 'Transaction not found' }, { status: 404 });
 
@@ -77,70 +76,55 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'Only pending wire requests can be rejected.' }, { status: 400 });
     }
 
-    // Exact amounts, 2 decimals preserved, with the real source currency.
-    const exactAmount = formatExactAmount(Number(tx.sourceAmount), tx.sourceCurrency);
-    const exactRefund = formatExactAmount(
-      Number(tx.sourceAmount) + Number(tx.fee),
-      tx.sourceCurrency
-    );
+    if (tx.status === status) {
+      return NextResponse.json({ success: true, status });
+    }
 
-    // If reversing, credit the amount + fee back to the source account
-    if (status === 'REVERSED' && tx.status !== 'REVERSED' && tx.status !== 'FAILED') {
-      await prisma.account.update({
-        where: { id: tx.sourceAccountId },
-        data: { balance: { increment: Number(tx.sourceAmount) + Number(tx.fee) } },
+    if (['INTERNAL', 'ACCOUNT-CREDIT', 'UZUADMIN', 'UZU-DOMESTIC'].includes(tx.destinationBankSwift)) {
+      return NextResponse.json(
+        { error: 'Posted internal ledger entries are status-locked. Record a separate audited correction instead.' },
+        { status: 409 }
+      );
+    }
+
+    const transitions: Record<string, string[]> = {
+      INITIATED: ['CLEARED', 'SETTLED', 'FAILED', 'REVERSED'],
+      HASHED: ['CLEARED', 'SETTLED', 'FAILED', 'REVERSED'],
+      MULTISIG_PENDING: ['CLEARED', 'SETTLED', 'FAILED', 'REVERSED'],
+      CLEARED: ['SETTLED', 'FAILED', 'REVERSED'],
+      SETTLED: ['REVERSED'],
+    };
+    if (!transitions[tx.status]?.includes(status)) {
+      return NextResponse.json({ error: `Cannot change transaction from ${tx.status} to ${status}.` }, { status: 409 });
+    }
+
+    const reason = typeof failureReason === 'string' && failureReason.trim()
+      ? failureReason.trim().slice(0, 500)
+      : null;
+    const updated = await prisma.$transaction(async db => {
+      const result = await db.transaction.updateMany({
+        where: { id: transactionId, status: tx.status },
+        data: {
+          status,
+          failureReason: status === 'FAILED' || status === 'REVERSED' ? reason : null,
+        },
       });
+      if (result.count === 0) return null;
 
-      await prisma.notification.create({
+      await db.notification.create({
         data: {
           userId: tx.initiatedById,
-          title: 'Transfer Reversed',
-          message: `${exactRefund} refunded to your account - ${failureReason || 'Admin reversal'}`,
+          title: 'Transaction status updated',
+          message: `Your transaction was marked ${status.toLowerCase()} in internal records. This status update does not move or refund funds or confirm bank settlement.${reason ? ` ${reason}` : ''}`,
           type: 'INFO',
         },
       });
-    } else if (status === 'REVERSED' && tx.status === 'FAILED') {
-      // Cannot reverse a FAILED transaction — funds already refunded
-      return NextResponse.json({ error: 'Cannot reverse a failed transaction. It has already been refunded.' }, { status: 400 });
-    } else if (status === 'REVERSED' && tx.status === 'REVERSED') {
-      // Idempotent: already reversed, skip
-      return NextResponse.json({ message: 'Transaction already reversed.' });
-    }
-
-    // If settling, create a credit notification
-    if (status === 'SETTLED' && tx.status !== 'SETTLED') {
-      await prisma.notification.create({
-        data: {
-          userId: tx.initiatedById,
-          title: 'Transfer Completed',
-          message: `${exactAmount} settled to ${tx.destinationBankName || tx.destinationBankSwift}`,
-          type: 'CREDIT',
-        },
-      });
-    }
-
-    // If failing, refund + notify user
-    if (status === 'FAILED' && tx.status !== 'FAILED') {
-      await prisma.account.update({
-        where: { id: tx.sourceAccountId },
-        data: { balance: { increment: Number(tx.sourceAmount) + Number(tx.fee) } },
-      });
-
-      await prisma.notification.create({
-        data: {
-          userId: tx.initiatedById,
-          title: 'Transfer Failed',
-          message: `${exactAmount} failed - ${failureReason || 'Transaction failed'}. ${exactRefund} refunded to your account.`,
-          type: 'DEBIT',
-        },
-      });
-    }
-
-    const updated = await prisma.transaction.update({
-      where: { id: transactionId },
-      data: { status, failureReason: failureReason || null },
+      return { success: true, status };
     });
 
+    if (!updated) {
+      return NextResponse.json({ error: 'Transaction status changed before this update could be applied.' }, { status: 409 });
+    }
     return NextResponse.json(updated);
   } catch (err) {
     console.error('[Admin Transaction Status]', err);
